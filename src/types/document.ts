@@ -1,4 +1,13 @@
-export type ToolType = 'select' | 'text' | 'rect' | 'roundrect' | 'circle' | 'line';
+export type ToolType =
+  | 'select'
+  | 'hand'
+  | 'zoom'
+  | 'eyedropper'
+  | 'text'
+  | 'rect'
+  | 'roundrect'
+  | 'circle'
+  | 'line';
 
 export interface PrintPreset {
   key: string;

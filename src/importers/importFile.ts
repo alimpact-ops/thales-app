@@ -3,6 +3,10 @@ import type { Layer } from 'ag-psd';
 
 type TagFn = (obj: fabric.Object, label: string) => fabric.Object;
 
+export interface ImportOptions {
+  openAsNewDocument?: (widthMM: number, heightMM: number, name: string) => void;
+}
+
 function psdColorToHex(colorObj: unknown): string {
   if (!colorObj || typeof colorObj !== 'object') return '#000000';
   const c = colorObj as { r?: number; g?: number; b?: number; red?: number; green?: number; blue?: number };
@@ -15,17 +19,46 @@ function psdColorToHex(colorObj: unknown): string {
 async function importPsdFile(
   file: File,
   canvas: fabric.Canvas,
-  tagObj: TagFn
+  tagObj: TagFn,
+  options?: ImportOptions
 ): Promise<string> {
   const [{ readPsd }, buffer] = await Promise.all([import('ag-psd'), file.arrayBuffer()]);
-  const psd = readPsd(buffer, {
-    skipCompositeImageData: false,
-    skipLayerImageData: false,
-    skipThumbnail: true,
-  });
+
+  let psd;
+  try {
+    psd = readPsd(buffer, {
+      skipCompositeImageData: false,
+      skipLayerImageData: false,
+      skipThumbnail: true,
+    });
+  } catch (err) {
+    const rawMsg = err instanceof Error ? err.message : String(err);
+    if (/cmyk|color mode|bit|channel/i.test(rawMsg)) {
+      throw new Error(
+        'PSD mode CMYK / 16-bit belum didukung browser. Ubah dulu ke RGB Color 8-bit lalu simpan ulang.',
+        { cause: err }
+      );
+    }
+    throw new Error(`Gagal membaca PSD: ${rawMsg}`, { cause: err });
+  }
 
   const psdW = psd.width || canvas.getWidth();
   const psdH = psd.height || canvas.getHeight();
+
+  if (options?.openAsNewDocument && psdW > 0 && psdH > 0) {
+    const resInfo = psd.imageResources?.resolutionInfo;
+    const dpi =
+      resInfo?.horizontalResolution && resInfo.horizontalResolution > 0
+        ? resInfo.horizontalResolution
+        : psdW > 1200 || psdH > 1200
+          ? 300
+          : 96;
+    const wMM = Math.max(10, Math.min(3000, Math.round((psdW / dpi) * 25.4)));
+    const hMM = Math.max(10, Math.min(3000, Math.round((psdH / dpi) * 25.4)));
+    const cleanName = file.name.replace(/\.psd$/i, '');
+    options.openAsNewDocument(wMM, hMM, cleanName);
+  }
+
   const uniformScale = Math.min(canvas.getWidth() / psdW, canvas.getHeight() / psdH, 1);
 
   let importedCount = 0;
@@ -105,8 +138,8 @@ async function importPsdFile(
 
   canvas.renderAll();
   return importedCount > 0
-    ? `Berhasil import ${importedCount} layer dari PSD`
-    : 'Tidak ada layer yang bisa diimpor dari PSD';
+    ? `Berhasil membuka ${importedCount} layer dari PSD`
+    : 'Tidak ada layer yang bisa diimpor (coba simpan dengan Maximize Compatibility)';
 }
 
 function importSvgFile(file: File, canvas: fabric.Canvas, tagObj: TagFn): Promise<string> {
@@ -153,11 +186,12 @@ function importImageFile(file: File, canvas: fabric.Canvas, tagObj: TagFn): Prom
 export async function importAssetFile(
   file: File,
   canvas: fabric.Canvas,
-  tagObj: TagFn
+  tagObj: TagFn,
+  options?: ImportOptions
 ): Promise<string> {
   const lower = file.name.toLowerCase();
   if (lower.endsWith('.psd') || file.type === 'image/vnd.adobe.photoshop') {
-    return importPsdFile(file, canvas, tagObj);
+    return importPsdFile(file, canvas, tagObj, options);
   }
   if (lower.endsWith('.svg') || file.type === 'image/svg+xml') {
     return importSvgFile(file, canvas, tagObj);

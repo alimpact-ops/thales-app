@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
 import { fabric } from 'fabric';
 import {
-  MousePointer2, Type, Square, RectangleHorizontal, Circle, Minus,
-  Undo2, Redo2, Scan, Grid3X3, Eye, EyeOff, Lock, Unlock,
-  Copy, Trash2, ArrowUp, ArrowDown, Group, Ungroup,
+  MousePointer2, Hand, Search, Pipette, Type, Square, RectangleHorizontal,
+  Circle, Minus, ImagePlus, ArrowLeftRight, Undo2, Redo2, Scan, Grid3X3,
+  Eye, EyeOff, Lock, Unlock, Copy, Trash2, ArrowUp, ArrowDown, Group, Ungroup,
   FolderUp, Save, FolderOpen, FilePlus2, CheckCircle2, Download,
   AlignStartVertical, AlignCenterVertical, AlignEndVertical,
   AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal
@@ -36,6 +36,9 @@ export default function App() {
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const assetInputRef = useRef<HTMLInputElement | null>(null);
   const projectInputRef = useRef<HTMLInputElement | null>(null);
+  const fgInputRef = useRef<HTMLInputElement | null>(null);
+  const bgInputRef = useRef<HTMLInputElement | null>(null);
+  const clipboardRef = useRef<fabric.Object | null>(null);
   const snapGuidesRef = useRef<SnapGuide[]>([]);
   const renderGuidesRef = useRef(true);
   const layerCounterRef = useRef(1);
@@ -50,6 +53,8 @@ export default function App() {
   const [showBleed, setShowBleed] = useState(true);
   const [showGrid, setShowGrid] = useState(false);
   const [activeTool, setActiveTool] = useState<ToolType>('select');
+  const [fgColor, setFgColor] = useState('#1e293b');
+  const [bgColor, setBgColor] = useState('#ffffff');
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [layers, setLayers] = useState<TaggedObject[]>([]);
@@ -71,6 +76,24 @@ export default function App() {
     fontFamily: 'Inter', fontWeight: '400', fontSize: 18,
   });
 
+  const activeToolRef = useRef<ToolType>(activeTool);
+  useEffect(() => {
+    activeToolRef.current = activeTool;
+    const c = fabricRef.current;
+    if (!c) return;
+    const lockCanvas = activeTool === 'hand' || activeTool === 'zoom';
+    c.selection = !lockCanvas;
+    c.skipTargetFind = lockCanvas;
+    c.defaultCursor =
+      activeTool === 'hand'
+        ? 'grab'
+        : activeTool === 'zoom'
+          ? 'zoom-in'
+          : activeTool === 'eyedropper'
+            ? 'crosshair'
+            : 'default';
+  }, [activeTool]);
+
   const docMetaRef = useRef({ name: docName, widthMM: docWidthMM, heightMM: docHeightMM });
   useEffect(() => {
     docMetaRef.current = { name: docName, widthMM: docWidthMM, heightMM: docHeightMM };
@@ -86,7 +109,7 @@ export default function App() {
   const showToast = useCallback((msg: string) => {
     setToastMsg(msg);
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = window.setTimeout(() => setToastMsg(null), 2600);
+    toastTimerRef.current = window.setTimeout(() => setToastMsg(null), 3200);
   }, []);
 
   const buildDocumentSnapshot = useCallback((): ThalesDocument | null => {
@@ -242,6 +265,17 @@ export default function App() {
       canvas.renderAll();
     });
 
+    canvas.on('mouse:down', (opt) => {
+      if (activeToolRef.current === 'eyedropper' && opt.target) {
+        const fill = opt.target.fill;
+        if (typeof fill === 'string' && fill.startsWith('#')) {
+          setFgColor(fill);
+          showToast(`Eyedropper: ${fill.toUpperCase()}`);
+          setActiveTool('select');
+        }
+      }
+    });
+
     canvas.on('selection:created', () => { syncProps(); refreshLayers(); });
     canvas.on('selection:updated', () => { syncProps(); refreshLayers(); });
     canvas.on('selection:cleared', () => { syncProps(); refreshLayers(); });
@@ -269,7 +303,7 @@ export default function App() {
       window.removeEventListener('resize', fitToScreen);
       canvas.dispose();
     };
-  }, [fitToScreen, loadDocumentIntoCanvas, refreshLayers, saveHistory, syncProps]);
+  }, [fitToScreen, loadDocumentIntoCanvas, refreshLayers, saveHistory, showToast, syncProps]);
 
   useEffect(() => {
     const c = fabricRef.current;
@@ -329,42 +363,80 @@ export default function App() {
     const c = fabricRef.current; if (!c) return;
     const obj = tagObj(new fabric.IText('Double-click to edit', {
       left: c.getWidth() / 2 - 60, top: c.getHeight() / 2 - 12,
-      fontFamily: 'Inter', fontSize: 18, fill: '#0f172a',
+      fontFamily: 'Inter', fontSize: 18, fill: fgColor,
     }), 'Text');
     c.add(obj); c.setActiveObject(obj); c.renderAll();
     refreshLayers(); syncProps(); saveHistory(); setActiveTool('select');
-  }, [refreshLayers, saveHistory, syncProps, tagObj]);
+  }, [fgColor, refreshLayers, saveHistory, syncProps, tagObj]);
 
   const addRect = useCallback((rounded = false) => {
     const c = fabricRef.current; if (!c) return;
     const obj = tagObj(new fabric.Rect({
       left: c.getWidth() / 2 - 35, top: c.getHeight() / 2 - 25,
-      width: 70, height: 50, rx: rounded ? 8 : 0, ry: rounded ? 8 : 0, fill: '#3b82f6',
+      width: 70, height: 50, rx: rounded ? 8 : 0, ry: rounded ? 8 : 0, fill: fgColor,
     }), rounded ? 'Rounded Rect' : 'Rect');
     c.add(obj); c.setActiveObject(obj); c.renderAll();
     refreshLayers(); syncProps(); saveHistory(); setActiveTool('select');
-  }, [refreshLayers, saveHistory, syncProps, tagObj]);
+  }, [fgColor, refreshLayers, saveHistory, syncProps, tagObj]);
 
   const addCircle = useCallback(() => {
     const c = fabricRef.current; if (!c) return;
     const obj = tagObj(new fabric.Circle({
-      left: c.getWidth() / 2 - 25, top: c.getHeight() / 2 - 25, radius: 25, fill: '#10b981',
+      left: c.getWidth() / 2 - 25, top: c.getHeight() / 2 - 25, radius: 25, fill: fgColor,
     }), 'Circle');
     c.add(obj); c.setActiveObject(obj); c.renderAll();
     refreshLayers(); syncProps(); saveHistory(); setActiveTool('select');
-  }, [refreshLayers, saveHistory, syncProps, tagObj]);
+  }, [fgColor, refreshLayers, saveHistory, syncProps, tagObj]);
 
   const addLine = useCallback(() => {
     const c = fabricRef.current; if (!c) return;
     const obj = tagObj(new fabric.Line([0, 0, 80, 0], {
-      left: c.getWidth() / 2 - 40, top: c.getHeight() / 2, stroke: '#0f172a', strokeWidth: 2,
+      left: c.getWidth() / 2 - 40, top: c.getHeight() / 2, stroke: fgColor, strokeWidth: 2,
     }), 'Line');
     c.add(obj); c.setActiveObject(obj); c.renderAll();
     refreshLayers(); syncProps(); saveHistory(); setActiveTool('select');
-  }, [refreshLayers, saveHistory, syncProps, tagObj]);
+  }, [fgColor, refreshLayers, saveHistory, syncProps, tagObj]);
+
+  const applyFgColor = useCallback(
+    (hex: string) => {
+      setFgColor(hex);
+      const c = fabricRef.current;
+      const obj = c?.getActiveObject();
+      if (c && obj) {
+        if (obj.type === 'line') obj.set('stroke', hex);
+        else obj.set('fill', hex);
+        c.renderAll();
+        syncProps();
+        saveHistory();
+      }
+    },
+    [saveHistory, syncProps]
+  );
+
+  const swapFgBgColors = useCallback(() => {
+    const nextFg = bgColor;
+    const nextBg = fgColor;
+    setFgColor(nextFg);
+    setBgColor(nextBg);
+    const c = fabricRef.current;
+    const obj = c?.getActiveObject();
+    if (c && obj) {
+      if (obj.type === 'line') obj.set('stroke', nextFg);
+      else obj.set('fill', nextFg);
+      c.renderAll();
+      syncProps();
+      saveHistory();
+    }
+  }, [bgColor, fgColor, saveHistory, syncProps]);
+
+  const resetFgBgColors = useCallback(() => {
+    setFgColor('#000000');
+    setBgColor('#ffffff');
+    showToast('Colors reset (Default Black / White)');
+  }, [showToast]);
 
   const handleIncomingFile = useCallback(
-    async (file: File) => {
+    async (file: File, openMode = false) => {
       const c = fabricRef.current;
       if (!c) return;
       const lower = file.name.toLowerCase();
@@ -379,19 +451,39 @@ export default function App() {
         return;
       }
 
-      showToast(`Mengimpor ${file.name}...`);
+      showToast(`Membuka ${file.name}...`);
       try {
-        const msg = await importAssetFile(file, c, tagObj);
+        const msg = await importAssetFile(
+          file,
+          c,
+          tagObj,
+          openMode
+            ? {
+                openAsNewDocument: (wMM, hMM, cleanName) => {
+                  c.clear();
+                  setDocName(cleanName);
+                  setDocWidthMM(wMM);
+                  setDocHeightMM(hMM);
+                  docMetaRef.current = { name: cleanName, widthMM: wMM, heightMM: hMM };
+                  setPresetKey('custom');
+                  c.setWidth(mmToPx(wMM));
+                  c.setHeight(mmToPx(hMM));
+                  c.setBackgroundColor('#ffffff', () => c.renderAll());
+                  setTimeout(fitToScreen, 30);
+                },
+              }
+            : undefined
+        );
         refreshLayers();
         syncProps();
         saveHistory();
         showToast(msg);
       } catch (err) {
         console.error(err);
-        showToast('Gagal mengimpor file. Coba cek formatnya.');
+        showToast(err instanceof Error ? err.message : 'Gagal mengimpor file.');
       }
     },
-    [loadDocumentIntoCanvas, refreshLayers, saveHistory, showToast, syncProps, tagObj]
+    [fitToScreen, loadDocumentIntoCanvas, refreshLayers, saveHistory, showToast, syncProps, tagObj]
   );
 
   const handleSaveProject = useCallback(() => {
@@ -478,6 +570,38 @@ export default function App() {
     });
   }, [refreshLayers, saveHistory, tagObj]);
 
+  const copySelected = useCallback(() => {
+    const obj = fabricRef.current?.getActiveObject();
+    if (!obj) return;
+    obj.clone((cloned: fabric.Object) => {
+      clipboardRef.current = cloned;
+      showToast('Layer disalin (Cmd+V untuk paste)');
+    });
+  }, [showToast]);
+
+  const pasteSelected = useCallback(() => {
+    const c = fabricRef.current;
+    const clip = clipboardRef.current;
+    if (!c || !clip) return;
+    clip.clone((cloned: fabric.Object) => {
+      cloned.set({ left: (cloned.left ?? 0) + 12, top: (cloned.top ?? 0) + 12 });
+      tagObj(cloned, 'Pasted Layer');
+      c.add(cloned); c.setActiveObject(cloned); c.renderAll();
+      refreshLayers(); syncProps(); saveHistory();
+    });
+  }, [refreshLayers, saveHistory, syncProps, tagObj]);
+
+  const selectAllObjects = useCallback(() => {
+    const c = fabricRef.current; if (!c) return;
+    const objs = c.getObjects().filter((o) => o.visible && o.selectable !== false);
+    if (objs.length === 0) return;
+    c.discardActiveObject();
+    const sel = new fabric.ActiveSelection(objs, { canvas: c });
+    c.setActiveObject(sel);
+    c.requestRenderAll();
+    refreshLayers(); syncProps();
+  }, [refreshLayers, syncProps]);
+
   const deleteSelected = useCallback(() => {
     const c = fabricRef.current; if (!c) return;
     const active = c.getActiveObject(); if (!active) return;
@@ -521,22 +645,45 @@ export default function App() {
       const isTyping = tag === 'input' || tag === 'textarea' || Boolean(activeObj?.isEditing);
       if (e.code === 'Space' && !isTyping) spaceRef.current = true;
       if (isTyping) return;
+
       const mod = e.metaKey || e.ctrlKey;
-      if (mod && e.key.toLowerCase() === 's') { e.preventDefault(); handleSaveProject(); return; }
-      if (mod && e.key.toLowerCase() === 'e') { e.preventDefault(); setExportModalOpen(true); return; }
-      if (mod && e.key.toLowerCase() === 'z') {
+      const key = e.key.toLowerCase();
+
+      if (mod && key === 's') { e.preventDefault(); handleSaveProject(); return; }
+      if (mod && key === 'e') { e.preventDefault(); setExportModalOpen(true); return; }
+      if (mod && key === 'a') { e.preventDefault(); selectAllObjects(); return; }
+      if (mod && key === 'd') { e.preventDefault(); fabricRef.current?.discardActiveObject(); fabricRef.current?.renderAll(); refreshLayers(); syncProps(); return; }
+      if (mod && key === 'c') { e.preventDefault(); copySelected(); return; }
+      if (mod && key === 'v') { e.preventDefault(); pasteSelected(); return; }
+      if (mod && key === 'z') { e.preventDefault(); if (e.shiftKey) { redo(); } else { undo(); } return; }
+      if (mod && key === 'g') { e.preventDefault(); if (e.shiftKey) { ungroupSelected(); } else { groupSelected(); } return; }
+      if (mod && key === 'j') { e.preventDefault(); duplicateSelected(); return; }
+      if (mod && e.key === '0') { e.preventDefault(); fitToScreen(); return; }
+      if (mod && e.key === '1') { e.preventDefault(); setZoom(1); setPan({ x: 0, y: 0 }); return; }
+      if (mod && (e.key === '=' || e.key === '+')) { e.preventDefault(); setZoom((z) => Math.min(6, +(z + 0.2).toFixed(2))); return; }
+      if (mod && e.key === '-') { e.preventDefault(); setZoom((z) => Math.max(0.1, +(z - 0.2).toFixed(2))); return; }
+
+      if (mod && (e.key === ']' || e.key === '}')) {
         e.preventDefault();
-        if (e.shiftKey) { redo(); } else { undo(); }
+        const c = fabricRef.current; const o = c?.getActiveObject();
+        if (c && o) {
+          if (e.shiftKey) { c.bringToFront(o); } else { c.bringForward(o); }
+          c.renderAll(); refreshLayers(); saveHistory();
+        }
         return;
       }
-      if (mod && e.key.toLowerCase() === 'g') {
+      if (mod && (e.key === '[' || e.key === '{')) {
         e.preventDefault();
-        if (e.shiftKey) { ungroupSelected(); } else { groupSelected(); }
+        const c = fabricRef.current; const o = c?.getActiveObject();
+        if (c && o) {
+          if (e.shiftKey) { c.sendToBack(o); } else { c.sendBackwards(o); }
+          c.renderAll(); refreshLayers(); saveHistory();
+        }
         return;
       }
+
       if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) {
-        const c = fabricRef.current;
-        const obj = c?.getActiveObject();
+        const c = fabricRef.current; const obj = c?.getActiveObject();
         if (c && obj) {
           e.preventDefault();
           const stepPx = mmToPx(e.shiftKey ? 5 : 0.5);
@@ -544,27 +691,35 @@ export default function App() {
           if (e.key === 'ArrowDown') obj.set('top', (obj.top ?? 0) + stepPx);
           if (e.key === 'ArrowLeft') obj.set('left', (obj.left ?? 0) - stepPx);
           if (e.key === 'ArrowRight') obj.set('left', (obj.left ?? 0) + stepPx);
-          obj.setCoords();
-          c.renderAll();
-          syncProps();
-          saveHistory();
+          obj.setCoords(); c.renderAll(); syncProps(); saveHistory();
         }
         return;
       }
-      if (mod && e.key.toLowerCase() === 'j') { e.preventDefault(); duplicateSelected(); return; }
-      if (mod && e.key === '0') { e.preventDefault(); fitToScreen(); return; }
+
       if (e.key === 'Delete' || e.key === 'Backspace') { deleteSelected(); return; }
-      if (e.key.toLowerCase() === 'v') setActiveTool('select');
-      if (e.key.toLowerCase() === 't') addText();
-      if (e.key.toLowerCase() === 'u') addRect(false);
-      if (e.key.toLowerCase() === 'o') addCircle();
-      if (e.key.toLowerCase() === 'l') addLine();
+      if (!mod) {
+        if (key === 'v') setActiveTool('select');
+        if (key === 'h') setActiveTool('hand');
+        if (key === 'z') setActiveTool('zoom');
+        if (key === 'i') setActiveTool('eyedropper');
+        if (key === 'x') swapFgBgColors();
+        if (key === 'd') resetFgBgColors();
+        if (key === 't') addText();
+        if (key === 'u') addRect(false);
+        if (key === 'o') addCircle();
+        if (key === 'l') addLine();
+      }
     };
     const onKeyUp = (e: KeyboardEvent) => { if (e.code === 'Space') spaceRef.current = false; };
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
     return () => { window.removeEventListener('keydown', onKeyDown); window.removeEventListener('keyup', onKeyUp); };
-  }, [addCircle, addLine, addRect, addText, deleteSelected, duplicateSelected, fitToScreen, groupSelected, handleSaveProject, redo, saveHistory, syncProps, undo, ungroupSelected]);
+  }, [
+    addCircle, addLine, addRect, addText, copySelected, deleteSelected,
+    duplicateSelected, fitToScreen, groupSelected, handleSaveProject,
+    pasteSelected, redo, refreshLayers, resetFgBgColors, saveHistory,
+    selectAllObjects, swapFgBgColors, syncProps, undo, ungroupSelected
+  ]);
 
   useEffect(() => {
     const vp = viewportRef.current;
@@ -581,10 +736,7 @@ export default function App() {
   }, []);
 
   const applyPreset = (key: string) => {
-    if (key === 'custom') {
-      setNewModalOpen(true);
-      return;
-    }
+    if (key === 'custom') { setNewModalOpen(true); return; }
     const p = PRINT_PRESETS.find((x) => x.key === key);
     const c = fabricRef.current;
     if (!p || !c) return;
@@ -613,7 +765,7 @@ export default function App() {
   const applyStyle = (field: 'fill' | 'stroke' | 'strokeWidth' | 'angle' | 'opacity', val: string | number) => {
     const c = fabricRef.current; const obj = c?.getActiveObject();
     if (!c || !obj) return;
-    if (field === 'fill') obj.set('fill', String(val));
+    if (field === 'fill') { obj.set('fill', String(val)); setFgColor(String(val)); }
     if (field === 'stroke') obj.set('stroke', String(val));
     if (field === 'strokeWidth') obj.set('strokeWidth', Number(val));
     if (field === 'angle') obj.set('angle', Number(val));
@@ -664,7 +816,7 @@ export default function App() {
           <button onClick={() => setNewModalOpen(true)} title="New Document" className="flex items-center gap-1 rounded border border-[#383838] bg-[#1e1e1e] px-2 py-1 text-[11px] hover:bg-[#333]">
             <FilePlus2 className="h-3.5 w-3.5 text-blue-400" /> New
           </button>
-          <button onClick={() => projectInputRef.current?.click()} title="Open .thales.json" className="flex items-center gap-1 rounded border border-[#383838] bg-[#1e1e1e] px-2 py-1 text-[11px] hover:bg-[#333]">
+          <button onClick={() => projectInputRef.current?.click()} title="Open .thales.json atau .PSD" className="flex items-center gap-1 rounded border border-[#383838] bg-[#1e1e1e] px-2 py-1 text-[11px] hover:bg-[#333]">
             <FolderOpen className="h-3.5 w-3.5 text-amber-400" /> Open
           </button>
           <button onClick={handleSaveProject} title="Save .thales.json (Cmd+S)" className="flex items-center gap-1 rounded border border-[#383838] bg-[#1e1e1e] px-2 py-1 text-[11px] hover:bg-[#333]">
@@ -699,18 +851,18 @@ export default function App() {
         </div>
 
         <div className="flex items-center gap-2">
-          <button onClick={() => assetInputRef.current?.click()} className="flex items-center gap-1.5 rounded bg-purple-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-purple-500">
+          <button onClick={() => assetInputRef.current?.click()} title="Import Layer (.PSD / .SVG / IMG)" className="flex items-center gap-1.5 rounded bg-purple-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-purple-500">
             <FolderUp className="h-3.5 w-3.5" /> Import
           </button>
           <button onClick={() => setExportModalOpen(true)} title="Export Print-Ready (Cmd+E)" className="flex items-center gap-1.5 rounded bg-emerald-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-emerald-500">
             <Download className="h-3.5 w-3.5" /> Export
           </button>
           <div className="flex items-center rounded border border-[#383838] bg-[#1e1e1e]">
-            <button onClick={() => setZoom((z) => Math.max(0.1, z - 0.15))} className="px-1.5 py-0.5 text-[#9ca3af] hover:bg-[#333] hover:text-white">−</button>
+            <button onClick={() => setZoom((z) => Math.max(0.1, +(z - 0.15).toFixed(2)))} className="px-1.5 py-0.5 text-[#9ca3af] hover:bg-[#333] hover:text-white">−</button>
             <span className="min-w-[44px] text-center font-mono text-[11px]">{Math.round(zoom * 100)}%</span>
-            <button onClick={() => setZoom((z) => Math.min(6, z + 0.15))} className="px-1.5 py-0.5 text-[#9ca3af] hover:bg-[#333] hover:text-white">+</button>
+            <button onClick={() => setZoom((z) => Math.min(6, +(z + 0.15).toFixed(2)))} className="px-1.5 py-0.5 text-[#9ca3af] hover:bg-[#333] hover:text-white">+</button>
           </div>
-          <button onClick={fitToScreen} className="rounded border border-[#383838] bg-[#1e1e1e] px-2 py-1 text-[11px] hover:bg-[#333]">Fit</button>
+          <button onClick={fitToScreen} title="Fit to Screen (Cmd+0)" className="rounded border border-[#383838] bg-[#1e1e1e] px-2 py-1 text-[11px] hover:bg-[#333]">Fit</button>
         </div>
       </header>
 
@@ -794,34 +946,87 @@ export default function App() {
         className="hidden"
         onChange={(e) => {
           const f = e.target.files?.[0];
-          if (f) handleIncomingFile(f);
+          if (f) handleIncomingFile(f, false);
           e.target.value = '';
         }}
       />
       <input
         ref={projectInputRef}
         type="file"
-        accept=".thales.json,.json"
+        accept=".thales.json,.json,.psd"
         className="hidden"
         onChange={(e) => {
           const f = e.target.files?.[0];
-          if (f) handleIncomingFile(f);
+          if (f) handleIncomingFile(f, true);
           e.target.value = '';
         }}
+      />
+      <input
+        ref={fgInputRef}
+        type="color"
+        value={fgColor}
+        className="hidden"
+        onChange={(e) => applyFgColor(e.target.value)}
+      />
+      <input
+        ref={bgInputRef}
+        type="color"
+        value={bgColor}
+        className="hidden"
+        onChange={(e) => setBgColor(e.target.value)}
       />
 
       {/* Main Workspace */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
-        {/* Left Toolbar */}
+        {/* Left Photoshop Toolbar */}
         <aside className="flex w-11 shrink-0 flex-col items-center gap-1 border-r border-[#383838] bg-[#282828] py-2">
-          <button onClick={() => setActiveTool('select')} title="Move (V)" className={`flex h-8 w-8 items-center justify-center rounded ${activeTool === 'select' ? 'bg-blue-600 text-white' : 'text-[#9ca3af] hover:bg-[#333]'}`}><MousePointer2 className="h-4 w-4" /></button>
-          <button onClick={addText} title="Text (T)" className="flex h-8 w-8 items-center justify-center rounded text-[#9ca3af] hover:bg-[#333] hover:text-white"><Type className="h-4 w-4" /></button>
-          <div className="my-1 h-px w-6 bg-[#383838]" />
-          <button onClick={() => addRect(false)} title="Rectangle (U)" className="flex h-8 w-8 items-center justify-center rounded text-[#9ca3af] hover:bg-[#333] hover:text-white"><Square className="h-4 w-4" /></button>
-          <button onClick={() => addRect(true)} title="Rounded Rect" className="flex h-8 w-8 items-center justify-center rounded text-[#9ca3af] hover:bg-[#333] hover:text-white"><RectangleHorizontal className="h-4 w-4" /></button>
-          <button onClick={addCircle} title="Circle (O)" className="flex h-8 w-8 items-center justify-center rounded text-[#9ca3af] hover:bg-[#333] hover:text-white"><Circle className="h-4 w-4" /></button>
-          <button onClick={addLine} title="Line (L)" className="flex h-8 w-8 items-center justify-center rounded text-[#9ca3af] hover:bg-[#333] hover:text-white"><Minus className="h-4 w-4 -rotate-45" /></button>
-          <div className="mt-auto text-center font-mono text-[9px] text-[#6b7280]">Space<br />Pan</div>
+          <button onClick={() => setActiveTool('select')} title="Move Tool (V)" className={`flex h-8 w-8 items-center justify-center rounded ${activeTool === 'select' ? 'bg-blue-600 text-white' : 'text-[#9ca3af] hover:bg-[#333] hover:text-white'}`}><MousePointer2 className="h-4 w-4" /></button>
+          <button onClick={() => setActiveTool('hand')} title="Hand / Pan Tool (H or Space)" className={`flex h-8 w-8 items-center justify-center rounded ${activeTool === 'hand' ? 'bg-blue-600 text-white' : 'text-[#9ca3af] hover:bg-[#333] hover:text-white'}`}><Hand className="h-4 w-4" /></button>
+          <button onClick={() => setActiveTool('zoom')} title="Zoom Tool (Z — Click In, Alt+Click Out)" className={`flex h-8 w-8 items-center justify-center rounded ${activeTool === 'zoom' ? 'bg-blue-600 text-white' : 'text-[#9ca3af] hover:bg-[#333] hover:text-white'}`}><Search className="h-4 w-4" /></button>
+          <button onClick={() => setActiveTool('eyedropper')} title="Eyedropper Tool (I)" className={`flex h-8 w-8 items-center justify-center rounded ${activeTool === 'eyedropper' ? 'bg-blue-600 text-white' : 'text-[#9ca3af] hover:bg-[#333] hover:text-white'}`}><Pipette className="h-4 w-4" /></button>
+          <div className="my-0.5 h-px w-6 bg-[#383838]" />
+          <button onClick={addText} title="Type Tool (T)" className="flex h-8 w-8 items-center justify-center rounded text-[#9ca3af] hover:bg-[#333] hover:text-white"><Type className="h-4 w-4" /></button>
+          <button onClick={() => addRect(false)} title="Rectangle Tool (U)" className="flex h-8 w-8 items-center justify-center rounded text-[#9ca3af] hover:bg-[#333] hover:text-white"><Square className="h-4 w-4" /></button>
+          <button onClick={() => addRect(true)} title="Rounded Rectangle" className="flex h-8 w-8 items-center justify-center rounded text-[#9ca3af] hover:bg-[#333] hover:text-white"><RectangleHorizontal className="h-4 w-4" /></button>
+          <button onClick={addCircle} title="Ellipse / Circle (O)" className="flex h-8 w-8 items-center justify-center rounded text-[#9ca3af] hover:bg-[#333] hover:text-white"><Circle className="h-4 w-4" /></button>
+          <button onClick={addLine} title="Line Tool (L)" className="flex h-8 w-8 items-center justify-center rounded text-[#9ca3af] hover:bg-[#333] hover:text-white"><Minus className="h-4 w-4 -rotate-45" /></button>
+          <div className="my-0.5 h-px w-6 bg-[#383838]" />
+          <button onClick={() => assetInputRef.current?.click()} title="Place Embedded (.PSD / .SVG / IMG)" className="flex h-8 w-8 items-center justify-center rounded text-[#9ca3af] hover:bg-[#333] hover:text-white"><ImagePlus className="h-4 w-4" /></button>
+
+          {/* Photoshop Foreground / Background Color Switcher */}
+          <div className="mt-auto flex flex-col items-center gap-1.5 pb-1">
+            <div className="flex w-8 items-center justify-between">
+              <button
+                onClick={resetFgBgColors}
+                title="Default Foreground & Background (D)"
+                className="relative h-3 w-3 opacity-80 hover:opacity-100"
+              >
+                <span className="absolute right-0 bottom-0 h-2 w-2 border border-[#525252] bg-white" />
+                <span className="absolute top-0 left-0 h-2 w-2 border border-[#737373] bg-black" />
+              </button>
+              <button
+                onClick={swapFgBgColors}
+                title="Swap Foreground & Background (X)"
+                className="text-[#9ca3af] hover:text-white"
+              >
+                <ArrowLeftRight className="h-3 w-3" />
+              </button>
+            </div>
+            <div className="relative h-8 w-8">
+              <button
+                onClick={() => bgInputRef.current?.click()}
+                title={`Background Color (${bgColor.toUpperCase()})`}
+                className="absolute right-0 bottom-0 h-5 w-5 rounded-[2px] border border-[#666] shadow"
+                style={{ backgroundColor: bgColor }}
+              />
+              <button
+                onClick={() => fgInputRef.current?.click()}
+                title={`Foreground Color (${fgColor.toUpperCase()})`}
+                className="absolute top-0 left-0 z-10 h-5 w-5 rounded-[2px] border border-white/80 shadow-md"
+                style={{ backgroundColor: fgColor }}
+              />
+            </div>
+          </div>
         </aside>
 
         {/* Center Viewport with Rulers & Drag-Drop */}
@@ -833,19 +1038,27 @@ export default function App() {
             e.preventDefault();
             setIsDraggingFile(false);
             const f = e.dataTransfer.files?.[0];
-            if (f) handleIncomingFile(f);
+            if (f) handleIncomingFile(f, false);
           }}
           onMouseDown={(e) => {
-            if (!spaceRef.current) return;
-            panningRef.current = true;
-            panStartRef.current = { x: e.clientX - pan.x, y: e.clientY - pan.y };
+            if (activeTool === 'zoom') {
+              const delta = e.altKey ? -0.25 : 0.25;
+              setZoom((z) => Math.max(0.1, Math.min(6, +(z + delta).toFixed(2))));
+              return;
+            }
+            if (spaceRef.current || activeTool === 'hand') {
+              panningRef.current = true;
+              panStartRef.current = { x: e.clientX - pan.x, y: e.clientY - pan.y };
+            }
           }}
           onMouseMove={(e) => {
             if (!panningRef.current) return;
             setPan({ x: e.clientX - panStartRef.current.x, y: e.clientY - panStartRef.current.y });
           }}
           onMouseUp={() => { panningRef.current = false; }}
-          className="relative flex flex-1 items-center justify-center overflow-hidden bg-[#1a1a1a]"
+          className={`relative flex flex-1 items-center justify-center overflow-hidden bg-[#1a1a1a] ${
+            activeTool === 'hand' ? 'cursor-grab' : activeTool === 'zoom' ? 'cursor-zoom-in' : ''
+          }`}
           style={{ backgroundImage: 'radial-gradient(#2a2a2a 1px, transparent 1px)', backgroundSize: '20px 20px' }}
         >
           <div className="relative" style={{ transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`, transformOrigin: 'center center' }}>
@@ -880,7 +1093,7 @@ export default function App() {
           )}
 
           <div className="pointer-events-none absolute bottom-2 left-3 rounded bg-black/50 px-2 py-0.5 font-mono text-[10px] text-[#9ca3af]">
-            V Move · T Text · U Rect · O Circle · L Line · Cmd+G Group · Cmd+S Save · Cmd+0 Fit
+            V Move · H Hand · Z Zoom · I Eyedropper · X Swap · D Reset · Cmd+J Dup · Cmd+[/] Order · Cmd+0 Fit
           </div>
         </main>
 
@@ -991,12 +1204,12 @@ export default function App() {
             </div>
             <div className="flex h-8 items-center justify-between border-t border-[#383838] bg-[#232323] px-2">
               <div className="flex gap-0.5">
-                <button onClick={() => { const c = fabricRef.current; const o = c?.getActiveObject(); if (c && o) { c.bringForward(o); c.renderAll(); refreshLayers(); saveHistory(); } }} className="rounded p-1.5 text-[#9ca3af] hover:bg-[#333] hover:text-white"><ArrowUp className="h-3.5 w-3.5" /></button>
-                <button onClick={() => { const c = fabricRef.current; const o = c?.getActiveObject(); if (c && o) { c.sendBackwards(o); c.renderAll(); refreshLayers(); saveHistory(); } }} className="rounded p-1.5 text-[#9ca3af] hover:bg-[#333] hover:text-white"><ArrowDown className="h-3.5 w-3.5" /></button>
+                <button onClick={() => { const c = fabricRef.current; const o = c?.getActiveObject(); if (c && o) { c.bringForward(o); c.renderAll(); refreshLayers(); saveHistory(); } }} title="Bring Forward (Cmd+])" className="rounded p-1.5 text-[#9ca3af] hover:bg-[#333] hover:text-white"><ArrowUp className="h-3.5 w-3.5" /></button>
+                <button onClick={() => { const c = fabricRef.current; const o = c?.getActiveObject(); if (c && o) { c.sendBackwards(o); c.renderAll(); refreshLayers(); saveHistory(); } }} title="Send Backward (Cmd+[)" className="rounded p-1.5 text-[#9ca3af] hover:bg-[#333] hover:text-white"><ArrowDown className="h-3.5 w-3.5" /></button>
               </div>
               <div className="flex gap-0.5">
-                <button onClick={duplicateSelected} className="rounded p-1.5 text-[#9ca3af] hover:bg-[#333] hover:text-white"><Copy className="h-3.5 w-3.5" /></button>
-                <button onClick={deleteSelected} className="rounded p-1.5 text-[#9ca3af] hover:bg-red-500/20 hover:text-red-400"><Trash2 className="h-3.5 w-3.5" /></button>
+                <button onClick={duplicateSelected} title="Duplicate (Cmd+J)" className="rounded p-1.5 text-[#9ca3af] hover:bg-[#333] hover:text-white"><Copy className="h-3.5 w-3.5" /></button>
+                <button onClick={deleteSelected} title="Delete" className="rounded p-1.5 text-[#9ca3af] hover:bg-red-500/20 hover:text-red-400"><Trash2 className="h-3.5 w-3.5" /></button>
               </div>
             </div>
           </section>
