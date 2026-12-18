@@ -39,7 +39,7 @@ export default function App() {
   const snapGuidesRef = useRef<SnapGuide[]>([]);
   const renderGuidesRef = useRef(true);
   const layerCounterRef = useRef(1);
-  const docIdRef = useRef(`doc_${Date.now()}`);
+  const docIdRef = useRef<string>('doc_default');
   const autosaveTimerRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
@@ -54,6 +54,8 @@ export default function App() {
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [layers, setLayers] = useState<TaggedObject[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
+  const [renamingLayerId, setRenamingLayerId] = useState<string | null>(null);
+  const [renamingValue, setRenamingValue] = useState('');
   const [isDraggingFile, setIsDraggingFile] = useState(false);
   const [newModalOpen, setNewModalOpen] = useState(false);
   const [exportModalOpen, setExportModalOpen] = useState(false);
@@ -522,8 +524,33 @@ export default function App() {
       const mod = e.metaKey || e.ctrlKey;
       if (mod && e.key.toLowerCase() === 's') { e.preventDefault(); handleSaveProject(); return; }
       if (mod && e.key.toLowerCase() === 'e') { e.preventDefault(); setExportModalOpen(true); return; }
-      if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
-      if (mod && e.key.toLowerCase() === 'g') { e.preventDefault(); e.shiftKey ? ungroupSelected() : groupSelected(); return; }
+      if (mod && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) { redo(); } else { undo(); }
+        return;
+      }
+      if (mod && e.key.toLowerCase() === 'g') {
+        e.preventDefault();
+        if (e.shiftKey) { ungroupSelected(); } else { groupSelected(); }
+        return;
+      }
+      if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) {
+        const c = fabricRef.current;
+        const obj = c?.getActiveObject();
+        if (c && obj) {
+          e.preventDefault();
+          const stepPx = mmToPx(e.shiftKey ? 5 : 0.5);
+          if (e.key === 'ArrowUp') obj.set('top', (obj.top ?? 0) - stepPx);
+          if (e.key === 'ArrowDown') obj.set('top', (obj.top ?? 0) + stepPx);
+          if (e.key === 'ArrowLeft') obj.set('left', (obj.left ?? 0) - stepPx);
+          if (e.key === 'ArrowRight') obj.set('left', (obj.left ?? 0) + stepPx);
+          obj.setCoords();
+          c.renderAll();
+          syncProps();
+          saveHistory();
+        }
+        return;
+      }
       if (mod && e.key.toLowerCase() === 'j') { e.preventDefault(); duplicateSelected(); return; }
       if (mod && e.key === '0') { e.preventDefault(); fitToScreen(); return; }
       if (e.key === 'Delete' || e.key === 'Backspace') { deleteSelected(); return; }
@@ -537,7 +564,21 @@ export default function App() {
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
     return () => { window.removeEventListener('keydown', onKeyDown); window.removeEventListener('keyup', onKeyUp); };
-  }, [addCircle, addLine, addRect, addText, deleteSelected, duplicateSelected, fitToScreen, groupSelected, handleSaveProject, redo, undo, ungroupSelected]);
+  }, [addCircle, addLine, addRect, addText, deleteSelected, duplicateSelected, fitToScreen, groupSelected, handleSaveProject, redo, saveHistory, syncProps, undo, ungroupSelected]);
+
+  useEffect(() => {
+    const vp = viewportRef.current;
+    if (!vp) return;
+    const onWheel = (e: WheelEvent) => {
+      if (e.ctrlKey || e.metaKey) {
+        e.preventDefault();
+        const delta = e.deltaY < 0 ? 0.1 : -0.1;
+        setZoom((z) => Math.max(0.1, Math.min(6, +(z + delta).toFixed(2))));
+      }
+    };
+    vp.addEventListener('wheel', onWheel, { passive: false });
+    return () => vp.removeEventListener('wheel', onWheel);
+  }, []);
 
   const applyPreset = (key: string) => {
     if (key === 'custom') {
@@ -589,6 +630,23 @@ export default function App() {
     if (field === 'fontSize') t.set('fontSize', Number(val) || 12);
     c.renderAll(); syncProps(); saveHistory();
   };
+
+  const commitRenameLayer = useCallback(
+    (layerId: string | undefined, nextName: string) => {
+      const trimmed = nextName.trim();
+      const c = fabricRef.current;
+      if (trimmed && layerId && c) {
+        const target = (c.getObjects() as TaggedObject[]).find((o) => o.id === layerId);
+        if (target) {
+          target.customName = trimmed;
+          refreshLayers();
+          saveHistory();
+        }
+      }
+      setRenamingLayerId(null);
+    },
+    [refreshLayers, saveHistory]
+  );
 
   const rulerTicksX = Array.from({ length: Math.floor(docWidthMM / 10) + 1 }, (_, i) => i * 10);
   const rulerTicksY = Array.from({ length: Math.floor(docHeightMM / 10) + 1 }, (_, i) => i * 10);
@@ -658,7 +716,13 @@ export default function App() {
 
       {/* Contextual Options Bar */}
       <div className="flex h-8 shrink-0 items-center gap-3 overflow-x-auto border-b border-[#383838] bg-[#232323] px-3 text-[11px]">
-        <span className="font-medium text-white">{docName}</span>
+        <input
+          type="text"
+          value={docName}
+          onChange={(e) => { setDocName(e.target.value); scheduleAutosave(); }}
+          title="Klik untuk ganti nama proyek"
+          className="w-32 truncate rounded border border-transparent bg-transparent px-1 py-0.5 font-medium text-white outline-none hover:border-[#383838] focus:border-blue-500 focus:bg-[#1e1e1e]"
+        />
         <span className="text-[#383838]">|</span>
 
         <div className="flex items-center gap-2">
@@ -886,7 +950,33 @@ export default function App() {
                     <button onClick={(e) => { e.stopPropagation(); obj.visible = !obj.visible; fabricRef.current?.renderAll(); refreshLayers(); saveHistory(); }} className="opacity-75 hover:opacity-100">
                       {obj.visible ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5 opacity-40" />}
                     </button>
-                    <span className={`flex-1 truncate ${obj.visible ? '' : 'line-through opacity-50'}`}>{obj.customName || obj.type}</span>
+                    {renamingLayerId === obj.id ? (
+                      <input
+                        autoFocus
+                        type="text"
+                        value={renamingValue}
+                        onClick={(e) => e.stopPropagation()}
+                        onChange={(e) => setRenamingValue(e.target.value)}
+                        onBlur={() => commitRenameLayer(obj.id, renamingValue)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') commitRenameLayer(obj.id, renamingValue);
+                          if (e.key === 'Escape') setRenamingLayerId(null);
+                        }}
+                        className="flex-1 rounded border border-blue-400 bg-[#1e1e1e] px-1 py-0.5 text-[11px] text-white outline-none"
+                      />
+                    ) : (
+                      <span
+                        onDoubleClick={(e) => {
+                          e.stopPropagation();
+                          setRenamingLayerId(obj.id ?? null);
+                          setRenamingValue(obj.customName || obj.type || 'Layer');
+                        }}
+                        title="Double-click untuk rename layer"
+                        className={`flex-1 truncate ${obj.visible ? '' : 'line-through opacity-50'}`}
+                      >
+                        {obj.customName || obj.type}
+                      </span>
+                    )}
                     <button onClick={(e) => {
                       e.stopPropagation();
                       const next = !isLocked;

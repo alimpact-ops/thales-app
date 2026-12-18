@@ -1,6 +1,5 @@
 import { fabric } from 'fabric';
-import { jsPDF } from 'jspdf';
-import 'svg2pdf.js';
+
 
 export interface PdfExportOptions {
   includeCropMarks: boolean;
@@ -101,6 +100,7 @@ export async function exportPrintPdf(
     const pageH = heightMM + margin * 2;
     const orientation = pageW >= pageH ? 'landscape' : 'portrait';
 
+    const [{ jsPDF }] = await Promise.all([import('jspdf'), import('svg2pdf.js')]);
     const pdf = new jsPDF({
       orientation,
       unit: 'mm',

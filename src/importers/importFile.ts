@@ -1,5 +1,5 @@
 import { fabric } from 'fabric';
-import { readPsd, type Layer } from 'ag-psd';
+import type { Layer } from 'ag-psd';
 
 type TagFn = (obj: fabric.Object, label: string) => fabric.Object;
 
@@ -17,7 +17,7 @@ async function importPsdFile(
   canvas: fabric.Canvas,
   tagObj: TagFn
 ): Promise<string> {
-  const buffer = await file.arrayBuffer();
+  const [{ readPsd }, buffer] = await Promise.all([import('ag-psd'), file.arrayBuffer()]);
   const psd = readPsd(buffer, {
     skipCompositeImageData: false,
     skipLayerImageData: false,
