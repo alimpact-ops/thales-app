@@ -4,7 +4,7 @@ import {
   MousePointer2, Hand, Search, Pipette, Type, Square, RectangleHorizontal,
   Circle, Minus, ImagePlus, ArrowLeftRight, Undo2, Redo2, Scan, Grid3X3,
   Eye, EyeOff, Lock, Unlock, Copy, Trash2, ArrowUp, ArrowDown, Group, Ungroup,
-  FolderUp, Save, FolderOpen, FilePlus2, CheckCircle2, Download,
+  FolderUp, CheckCircle2, Download,
   AlignStartVertical, AlignCenterVertical, AlignEndVertical,
   AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal
 } from 'lucide-react';
@@ -20,6 +20,7 @@ import { attachSmartSnapping, type SnapGuide } from './canvas/snapping';
 import { importAssetFile } from './importers/importFile';
 import { NewDocModal } from './components/NewDocModal';
 import { ExportModal } from './components/ExportModal';
+import { TopMenuBar, type MenuGroupDef } from './components/TopMenuBar';
 import {
   exportCleanSvg,
   exportHighResPng,
@@ -52,6 +53,7 @@ export default function App() {
   const [presetKey, setPresetKey] = useState('label_105x60');
   const [showBleed, setShowBleed] = useState(true);
   const [showGrid, setShowGrid] = useState(false);
+  const [showRulers, setShowRulers] = useState(true);
   const [activeTool, setActiveTool] = useState<ToolType>('select');
   const [fgColor, setFgColor] = useState('#1e293b');
   const [bgColor, setBgColor] = useState('#ffffff');
@@ -658,6 +660,7 @@ export default function App() {
       if (mod && key === 'z') { e.preventDefault(); if (e.shiftKey) { redo(); } else { undo(); } return; }
       if (mod && key === 'g') { e.preventDefault(); if (e.shiftKey) { ungroupSelected(); } else { groupSelected(); } return; }
       if (mod && key === 'j') { e.preventDefault(); duplicateSelected(); return; }
+      if (mod && key === 'r') { e.preventDefault(); setShowRulers((v) => !v); return; }
       if (mod && e.key === '0') { e.preventDefault(); fitToScreen(); return; }
       if (mod && e.key === '1') { e.preventDefault(); setZoom(1); setPan({ x: 0, y: 0 }); return; }
       if (mod && (e.key === '=' || e.key === '+')) { e.preventDefault(); setZoom((z) => Math.min(6, +(z + 0.2).toFixed(2))); return; }
@@ -800,6 +803,106 @@ export default function App() {
     [refreshLayers, saveHistory]
   );
 
+  const menuGroups: MenuGroupDef[] = [
+    {
+      id: 'file',
+      label: 'File',
+      items: [
+        { label: 'New Document...', onClick: () => setNewModalOpen(true) },
+        { label: 'Open (.thales / .PSD)...', onClick: () => projectInputRef.current?.click() },
+        { label: 'Place Embedded (.PSD / .SVG / IMG)...', onClick: () => assetInputRef.current?.click() },
+        { divider: true },
+        { label: 'Save Project (.thales.json)', shortcut: '⌘S', onClick: handleSaveProject },
+        { label: 'Export Print-Ready (PDF / SVG / PNG)...', shortcut: '⌘E', onClick: () => setExportModalOpen(true) },
+      ],
+    },
+    {
+      id: 'edit',
+      label: 'Edit',
+      items: [
+        { label: 'Undo', shortcut: '⌘Z', onClick: undo },
+        { label: 'Redo', shortcut: '⇧⌘Z', onClick: redo },
+        { divider: true },
+        { label: 'Copy', shortcut: '⌘C', onClick: copySelected },
+        { label: 'Paste', shortcut: '⌘V', onClick: pasteSelected },
+        { label: 'Duplicate Layer', shortcut: '⌘J', onClick: duplicateSelected },
+        { label: 'Delete', shortcut: '⌫', onClick: deleteSelected },
+      ],
+    },
+    {
+      id: 'layer',
+      label: 'Layer',
+      items: [
+        { label: 'Group Layers', shortcut: '⌘G', onClick: groupSelected },
+        { label: 'Ungroup Layers', shortcut: '⇧⌘G', onClick: ungroupSelected },
+        { divider: true },
+        {
+          label: 'Bring to Front',
+          shortcut: '⇧⌘]',
+          onClick: () => {
+            const c = fabricRef.current; const o = c?.getActiveObject();
+            if (c && o) { c.bringToFront(o); c.renderAll(); refreshLayers(); saveHistory(); }
+          },
+        },
+        {
+          label: 'Bring Forward',
+          shortcut: '⌘]',
+          onClick: () => {
+            const c = fabricRef.current; const o = c?.getActiveObject();
+            if (c && o) { c.bringForward(o); c.renderAll(); refreshLayers(); saveHistory(); }
+          },
+        },
+        {
+          label: 'Send Backward',
+          shortcut: '⌘[',
+          onClick: () => {
+            const c = fabricRef.current; const o = c?.getActiveObject();
+            if (c && o) { c.sendBackwards(o); c.renderAll(); refreshLayers(); saveHistory(); }
+          },
+        },
+        {
+          label: 'Send to Back',
+          shortcut: '⇧⌘[',
+          onClick: () => {
+            const c = fabricRef.current; const o = c?.getActiveObject();
+            if (c && o) { c.sendToBack(o); c.renderAll(); refreshLayers(); saveHistory(); }
+          },
+        },
+      ],
+    },
+    {
+      id: 'select',
+      label: 'Select',
+      items: [
+        { label: 'Select All', shortcut: '⌘A', onClick: selectAllObjects },
+        {
+          label: 'Deselect',
+          shortcut: '⌘D',
+          onClick: () => {
+            fabricRef.current?.discardActiveObject();
+            fabricRef.current?.renderAll();
+            refreshLayers();
+            syncProps();
+          },
+        },
+      ],
+    },
+    {
+      id: 'view',
+      label: 'View',
+      items: [
+        { label: 'Zoom In', shortcut: '⌘+', onClick: () => setZoom((z) => Math.min(6, +(z + 0.2).toFixed(2))) },
+        { label: 'Zoom Out', shortcut: '⌘-', onClick: () => setZoom((z) => Math.max(0.1, +(z - 0.2).toFixed(2))) },
+        { label: 'Fit on Screen', shortcut: '⌘0', onClick: fitToScreen },
+        { label: 'Actual Size (100%)', shortcut: '⌘1', onClick: () => { setZoom(1); setPan({ x: 0, y: 0 }); } },
+        { divider: true },
+        { label: 'Bleed & Safe Area', checked: showBleed, onClick: () => setShowBleed((v) => !v) },
+        { label: '5mm Grid', checked: showGrid, onClick: () => setShowGrid((v) => !v) },
+        { label: 'Rulers (mm)', shortcut: '⌘R', checked: showRulers, onClick: () => setShowRulers((v) => !v) },
+      ],
+    },
+  ];
+
   const rulerTicksX = Array.from({ length: Math.floor(docWidthMM / 10) + 1 }, (_, i) => i * 10);
   const rulerTicksY = Array.from({ length: Math.floor(docHeightMM / 10) + 1 }, (_, i) => i * 10);
 
@@ -813,15 +916,7 @@ export default function App() {
             <span>THALES</span>
           </div>
 
-          <button onClick={() => setNewModalOpen(true)} title="New Document" className="flex items-center gap-1 rounded border border-[#383838] bg-[#1e1e1e] px-2 py-1 text-[11px] hover:bg-[#333]">
-            <FilePlus2 className="h-3.5 w-3.5 text-blue-400" /> New
-          </button>
-          <button onClick={() => projectInputRef.current?.click()} title="Open .thales.json atau .PSD" className="flex items-center gap-1 rounded border border-[#383838] bg-[#1e1e1e] px-2 py-1 text-[11px] hover:bg-[#333]">
-            <FolderOpen className="h-3.5 w-3.5 text-amber-400" /> Open
-          </button>
-          <button onClick={handleSaveProject} title="Save .thales.json (Cmd+S)" className="flex items-center gap-1 rounded border border-[#383838] bg-[#1e1e1e] px-2 py-1 text-[11px] hover:bg-[#333]">
-            <Save className="h-3.5 w-3.5 text-emerald-400" /> Save
-          </button>
+          <TopMenuBar menus={menuGroups} />
 
           <select
             value={presetKey}
@@ -1062,22 +1157,26 @@ export default function App() {
           style={{ backgroundImage: 'radial-gradient(#2a2a2a 1px, transparent 1px)', backgroundSize: '20px 20px' }}
         >
           <div className="relative" style={{ transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`, transformOrigin: 'center center' }}>
-            <div className="absolute -top-5 left-0 flex h-4 w-full border-b border-[#525252] bg-[#232323]/90">
-              {rulerTicksX.map((mm) => (
-                <div key={mm} className="absolute bottom-0 flex flex-col items-start" style={{ left: `${mmToPx(mm)}px` }}>
-                  <span className="pl-0.5 font-mono text-[8px] leading-none text-[#9ca3af]">{mm}</span>
-                  <span className="h-1.5 w-px bg-[#737373]" />
+            {showRulers && (
+              <>
+                <div className="absolute -top-5 left-0 flex h-4 w-full border-b border-[#525252] bg-[#232323]/90">
+                  {rulerTicksX.map((mm) => (
+                    <div key={mm} className="absolute bottom-0 flex flex-col items-start" style={{ left: `${mmToPx(mm)}px` }}>
+                      <span className="pl-0.5 font-mono text-[8px] leading-none text-[#9ca3af]">{mm}</span>
+                      <span className="h-1.5 w-px bg-[#737373]" />
+                    </div>
+                  ))}
                 </div>
-              ))}
-            </div>
-            <div className="absolute -left-5 top-0 flex h-full w-4 flex-col border-r border-[#525252] bg-[#232323]/90">
-              {rulerTicksY.map((mm) => (
-                <div key={mm} className="absolute right-0 flex items-center" style={{ top: `${mmToPx(mm)}px` }}>
-                  <span className="pr-0.5 font-mono text-[8px] leading-none text-[#9ca3af]">{mm}</span>
-                  <span className="h-px w-1.5 bg-[#737373]" />
+                <div className="absolute -left-5 top-0 flex h-full w-4 flex-col border-r border-[#525252] bg-[#232323]/90">
+                  {rulerTicksY.map((mm) => (
+                    <div key={mm} className="absolute right-0 flex items-center" style={{ top: `${mmToPx(mm)}px` }}>
+                      <span className="pr-0.5 font-mono text-[8px] leading-none text-[#9ca3af]">{mm}</span>
+                      <span className="h-px w-1.5 bg-[#737373]" />
+                    </div>
+                  ))}
                 </div>
-              ))}
-            </div>
+              </>
+            )}
             <div className="shadow-2xl">
               <canvas ref={canvasElRef} />
             </div>
