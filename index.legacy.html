@@ -1,0 +1,1408 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>THALES — Vector Print Layout Editor</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Fabric.js Vector Canvas Engine -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/fabric.js/5.3.1/fabric.min.js"></script>
+  <!-- ag-psd for client-side .PSD parsing -->
+  <script type="module">
+    import { readPsd } from 'https://esm.sh/ag-psd@20.1.0';
+    window.readPsd = readPsd;
+  </script>
+  <!-- Lucide Icons -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <!-- Google Fonts: Inter & Plus Jakarta Sans -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Playfair+Display:wght@600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', 'sans-serif'],
+            mono: ['JetBrains Mono', 'monospace'],
+          },
+          colors: {
+            ps: {
+              bg: '#1a1a1a',
+              canvas: '#1e1e1e',
+              panel: '#282828',
+              panelAlt: '#232323',
+              border: '#383838',
+              hover: '#333333',
+              active: '#3b82f6',
+              text: '#e5e5e5',
+              muted: '#9ca3af',
+            }
+          }
+        }
+      }
+    };
+  </script>
+
+  <style>
+    * { box-sizing: border-box; user-select: none; }
+    input, textarea, select { user-select: text; }
+
+    body {
+      background-color: #1a1a1a;
+      color: #e5e5e5;
+      overflow: hidden;
+      font-family: 'Inter', system-ui, sans-serif;
+    }
+
+    /* Subtle dark scrollbar for panels */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: #232323; }
+    ::-webkit-scrollbar-thumb { background: #444; border-radius: 3px; }
+    ::-webkit-scrollbar-thumb:hover { background: #555; }
+
+    /* Workspace background with subtle dot grid */
+    #workspace-viewport {
+      background-color: #1a1a1a;
+      background-image: radial-gradient(#2a2a2a 1px, transparent 1px);
+      background-size: 20px 20px;
+      position: relative;
+      overflow: hidden;
+    }
+
+    /* Number inputs clean look */
+    input[type="number"]::-webkit-inner-spin-button,
+    input[type="number"]::-webkit-outer-spin-button {
+      opacity: 0.4;
+    }
+
+    /* Custom color swatch input */
+    input[type="color"] {
+      -webkit-appearance: none;
+      border: 1px solid #4a4a4a;
+      padding: 0;
+      border-radius: 3px;
+      cursor: pointer;
+    }
+    input[type="color"]::-webkit-color-swatch-wrapper { padding: 0; }
+    input[type="color"]::-webkit-color-swatch { border: none; border-radius: 2px; }
+
+    /* Range slider styling */
+    input[type="range"] {
+      accent-color: #3b82f6;
+      cursor: pointer;
+    }
+
+    /* Tool button active state */
+    .tool-btn.active {
+      background-color: #3b82f6;
+      color: #ffffff;
+    }
+    .tool-btn:not(.active):hover {
+      background-color: #383838;
+      color: #ffffff;
+    }
+
+    /* Drag-over overlay */
+    #drop-overlay.active {
+      display: flex;
+    }
+
+    /* Toast animation */
+    @keyframes fadeSlideUp {
+      from { opacity: 0; transform: translate(-50%, 10px); }
+      to { opacity: 1; transform: translate(-50%, 0); }
+    }
+    .toast-anim {
+      animation: fadeSlideUp 0.2s ease-out forwards;
+    }
+  </style>
+</head>
+<body class="h-screen w-screen flex flex-col text-xs">
+
+  <!-- ================= TOP MENU BAR ================= -->
+  <header class="h-9 bg-ps-panel border-b border-ps-border flex items-center justify-between px-3 shrink-0 z-30">
+    <!-- Left: Brand + File Menu -->
+    <div class="flex items-center gap-3">
+      <div class="flex items-center gap-1.5 font-semibold text-sm tracking-tight text-white pr-2 border-r border-ps-border">
+        <span class="w-5 h-5 rounded bg-blue-600 text-white flex items-center justify-center text-[11px] font-bold">Th</span>
+        <span>THALES</span>
+      </div>
+
+      <!-- Compact File Dropdown -->
+      <div class="relative group">
+        <button id="file-menu-btn" class="px-2 py-1 rounded hover:bg-ps-hover text-ps-text flex items-center gap-1 transition">
+          <span>File</span>
+          <i data-lucide="chevron-down" class="w-3 h-3 opacity-60"></i>
+        </button>
+        <div id="file-menu" class="hidden absolute left-0 top-full mt-1 w-48 bg-[#2c2c2c] border border-ps-border rounded-md shadow-xl py-1 z-50">
+          <button onclick="openNewDocModal()" class="w-full text-left px-3 py-1.5 hover:bg-blue-600 hover:text-white flex items-center justify-between">
+            <span>New Document...</span>
+            <span class="text-[10px] opacity-60">Ctrl+N</span>
+          </button>
+          <button onclick="triggerUpload()" class="w-full text-left px-3 py-1.5 hover:bg-blue-600 hover:text-white flex items-center gap-2">
+            <span>Import .PSD / .SVG / IMG...</span>
+          </button>
+          <div class="my-1 border-t border-ps-border"></div>
+          <button onclick="exportSVG()" class="w-full text-left px-3 py-1.5 hover:bg-blue-600 hover:text-white flex items-center justify-between">
+            <span>Export SVG (Vector)</span>
+            <span class="text-[10px] text-emerald-400">PRO</span>
+          </button>
+          <button onclick="exportPNG()" class="w-full text-left px-3 py-1.5 hover:bg-blue-600 hover:text-white flex items-center justify-between">
+            <span>Export PNG (300 DPI)</span>
+            <span class="text-[10px] opacity-60">High-Res</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Quick Document Preset Selector -->
+      <div class="hidden sm:flex items-center gap-1.5 pl-2 border-l border-ps-border">
+        <span class="text-ps-muted text-[11px]">Preset:</span>
+        <select id="preset-select" onchange="applyPresetFromSelect(this.value)" class="bg-ps-canvas border border-ps-border rounded px-2 py-0.5 text-[11px] text-white outline-none focus:border-blue-500">
+          <option value="label_105x60" selected>Label Botol 105×60 mm</option>
+          <option value="a4_portrait">A4 Portrait 210×297 mm</option>
+          <option value="a3_plus">A3+ Print 329×483 mm</option>
+          <option value="box_40x125">Box Face 40×125 mm</option>
+          <option value="custom">Custom Size...</option>
+        </select>
+      </div>
+    </div>
+
+    <!-- Center: Undo/Redo + Guides Toggles -->
+    <div class="flex items-center gap-1">
+      <button onclick="undo()" title="Undo (Cmd/Ctrl+Z)" class="p-1.5 rounded hover:bg-ps-hover text-ps-muted hover:text-white transition">
+        <i data-lucide="undo-2" class="w-3.5 h-3.5"></i>
+      </button>
+      <button onclick="redo()" title="Redo (Cmd/Ctrl+Shift+Z)" class="p-1.5 rounded hover:bg-ps-hover text-ps-muted hover:text-white transition">
+        <i data-lucide="redo-2" class="w-3.5 h-3.5"></i>
+      </button>
+      <div class="w-px h-4 bg-ps-border mx-1.5"></div>
+      <button id="btn-bleed" onclick="toggleBleed()" title="Toggle 3mm Bleed & 5mm Safe Area" class="px-2 py-1 rounded text-[11px] bg-blue-600/20 text-blue-400 border border-blue-500/40 hover:bg-blue-600/30 flex items-center gap-1 transition">
+        <i data-lucide="scan" class="w-3 h-3"></i>
+        <span class="hidden md:inline">Bleed & Safe</span>
+      </button>
+      <button id="btn-grid" onclick="toggleGrid()" title="Toggle 5mm Grid" class="px-2 py-1 rounded text-[11px] bg-ps-canvas text-ps-muted border border-ps-border hover:text-white flex items-center gap-1 transition">
+        <i data-lucide="grid-3x3" class="w-3 h-3"></i>
+        <span class="hidden md:inline">Grid</span>
+      </button>
+    </div>
+
+    <!-- Right: Zoom + Quick Exports -->
+    <div class="flex items-center gap-2">
+      <button onclick="triggerUpload()" title="Import Photoshop (.PSD), Vector (.SVG), or Image" class="flex items-center gap-1.5 px-2.5 py-1 rounded bg-purple-600 hover:bg-purple-500 text-white font-medium text-[11px] transition shrink-0">
+        <i data-lucide="folder-up" class="w-3.5 h-3.5"></i>
+        <span>Import <span class="hidden lg:inline">(.PSD / .SVG / IMG)</span></span>
+      </button>
+      <div class="w-px h-4 bg-ps-border hidden sm:block"></div>
+      <div class="flex items-center bg-ps-canvas border border-ps-border rounded overflow-hidden">
+        <button onclick="zoomBy(-0.15)" class="px-1.5 py-0.5 hover:bg-ps-hover text-ps-muted hover:text-white">−</button>
+        <span id="zoom-readout" class="px-2 py-0.5 text-[11px] font-mono min-w-[46px] text-center">100%</span>
+        <button onclick="zoomBy(0.15)" class="px-1.5 py-0.5 hover:bg-ps-hover text-ps-muted hover:text-white">+</button>
+      </div>
+      <button onclick="fitToScreen()" title="Fit to Screen (Cmd/Ctrl+0)" class="px-2 py-1 rounded bg-ps-canvas border border-ps-border hover:bg-ps-hover text-[11px]">Fit</button>
+      <div class="w-px h-4 bg-ps-border hidden sm:block"></div>
+      <button onclick="exportSVG()" class="hidden sm:flex items-center gap-1 px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-medium transition">
+        <i data-lucide="download" class="w-3 h-3"></i>
+        <span>SVG</span>
+      </button>
+      <button onclick="exportPNG()" class="hidden sm:flex items-center gap-1 px-2.5 py-1 rounded bg-blue-600 hover:bg-blue-500 text-white font-medium transition">
+        <i data-lucide="image" class="w-3 h-3"></i>
+        <span>PNG 300 DPI</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- ================= CONTEXTUAL OPTIONS BAR ================= -->
+  <div id="options-bar" class="h-8 bg-ps-panelAlt border-b border-ps-border flex items-center gap-3 px-3 shrink-0 overflow-x-auto text-[11px]">
+    <div class="flex items-center gap-1.5 text-ps-muted shrink-0">
+      <span id="active-tool-label" class="font-medium text-white">Move</span>
+      <span class="text-ps-border">|</span>
+    </div>
+
+    <!-- Fill & Stroke -->
+    <div class="flex items-center gap-2 shrink-0">
+      <label class="flex items-center gap-1 text-ps-muted">
+        Fill
+        <input id="opt-fill" type="color" value="#1e293b" class="w-5 h-5" onchange="updateSelectedStyle('fill', this.value)" />
+      </label>
+      <label class="flex items-center gap-1 text-ps-muted">
+        Stroke
+        <input id="opt-stroke" type="color" value="#000000" class="w-5 h-5" onchange="updateSelectedStyle('stroke', this.value)" />
+      </label>
+      <label class="flex items-center gap-1 text-ps-muted">
+        <input id="opt-stroke-width" type="number" min="0" max="50" step="0.5" value="0" onchange="updateSelectedStyle('strokeWidth', parseFloat(this.value) || 0)" class="w-12 bg-ps-canvas border border-ps-border rounded px-1 py-0.5 text-white font-mono outline-none focus:border-blue-500" />
+        <span>px</span>
+      </label>
+    </div>
+
+    <!-- Text Controls (Shown when Text object selected) -->
+    <div id="opt-text-group" class="hidden items-center gap-2 pl-2 border-l border-ps-border shrink-0">
+      <select id="opt-font-family" onchange="updateSelectedStyle('fontFamily', this.value)" class="bg-ps-canvas border border-ps-border rounded px-1.5 py-0.5 text-white outline-none focus:border-blue-500">
+        <option value="Inter">Inter</option>
+        <option value="Playfair Display">Playfair Display</option>
+        <option value="JetBrains Mono">JetBrains Mono</option>
+        <option value="Arial">Arial</option>
+        <option value="Georgia">Georgia</option>
+      </select>
+      <select id="opt-font-weight" onchange="updateSelectedStyle('fontWeight', this.value)" class="bg-ps-canvas border border-ps-border rounded px-1.5 py-0.5 text-white outline-none focus:border-blue-500">
+        <option value="400">Regular</option>
+        <option value="600">SemiBold</option>
+        <option value="700">Bold</option>
+      </select>
+      <input id="opt-font-size" type="number" min="6" max="200" value="24" onchange="updateSelectedStyle('fontSize', parseFloat(this.value) || 12)" class="w-12 bg-ps-canvas border border-ps-border rounded px-1 py-0.5 text-white font-mono outline-none focus:border-blue-500" title="Font Size" />
+    </div>
+
+    <!-- Alignment Buttons -->
+    <div class="flex items-center gap-1 pl-2 border-l border-ps-border shrink-0">
+      <button onclick="alignObject('left')" title="Align Left" class="p-1 rounded hover:bg-ps-hover text-ps-muted hover:text-white"><i data-lucide="align-start-vertical" class="w-3.5 h-3.5"></i></button>
+      <button onclick="alignObject('centerH')" title="Align Center Horizontal" class="p-1 rounded hover:bg-ps-hover text-ps-muted hover:text-white"><i data-lucide="align-center-vertical" class="w-3.5 h-3.5"></i></button>
+      <button onclick="alignObject('right')" title="Align Right" class="p-1 rounded hover:bg-ps-hover text-ps-muted hover:text-white"><i data-lucide="align-end-vertical" class="w-3.5 h-3.5"></i></button>
+      <button onclick="alignObject('top')" title="Align Top" class="p-1 rounded hover:bg-ps-hover text-ps-muted hover:text-white"><i data-lucide="align-start-horizontal" class="w-3.5 h-3.5"></i></button>
+      <button onclick="alignObject('centerV')" title="Align Middle Vertical" class="p-1 rounded hover:bg-ps-hover text-ps-muted hover:text-white"><i data-lucide="align-center-horizontal" class="w-3.5 h-3.5"></i></button>
+      <button onclick="alignObject('bottom')" title="Align Bottom" class="p-1 rounded hover:bg-ps-hover text-ps-muted hover:text-white"><i data-lucide="align-end-horizontal" class="w-3.5 h-3.5"></i></button>
+    </div>
+
+    <!-- Quick Artboard Info -->
+    <div class="ml-auto flex items-center gap-2 text-ps-muted font-mono text-[10px] shrink-0">
+      <span id="doc-dim-label">105 × 60 mm</span>
+      <span class="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-400 border border-amber-500/30 font-sans font-medium">CMYK-Safe Preview</span>
+    </div>
+  </div>
+
+  <!-- ================= MAIN WORKSPACE AREA ================= -->
+  <div class="flex-1 flex min-h-0 overflow-hidden">
+
+    <!-- LEFT VERTICAL TOOLBAR (Photoshop Slim Style) -->
+    <aside class="w-11 bg-ps-panel border-r border-ps-border flex flex-col items-center py-2 gap-1 shrink-0 z-20">
+      <button data-tool="select" onclick="setTool('select')" title="Move / Select Tool (V)" class="tool-btn active w-8 h-8 rounded flex items-center justify-center text-ps-muted transition">
+        <i data-lucide="mouse-pointer-2" class="w-4 h-4"></i>
+      </button>
+      <button data-tool="text" onclick="addText(); setTool('select');" title="Add Text (T)" class="tool-btn w-8 h-8 rounded flex items-center justify-center text-ps-muted transition">
+        <i data-lucide="type" class="w-4 h-4"></i>
+      </button>
+      <div class="w-6 h-px bg-ps-border my-1"></div>
+      <button data-tool="rect" onclick="addRect(false); setTool('select');" title="Rectangle Tool (U)" class="tool-btn w-8 h-8 rounded flex items-center justify-center text-ps-muted transition">
+        <i data-lucide="square" class="w-4 h-4"></i>
+      </button>
+      <button data-tool="roundrect" onclick="addRect(true); setTool('select');" title="Rounded Rectangle" class="tool-btn w-8 h-8 rounded flex items-center justify-center text-ps-muted transition">
+        <i data-lucide="rectangle-horizontal" class="w-4 h-4"></i>
+      </button>
+      <button data-tool="circle" onclick="addCircle(); setTool('select');" title="Ellipse / Circle (O)" class="tool-btn w-8 h-8 rounded flex items-center justify-center text-ps-muted transition">
+        <i data-lucide="circle" class="w-4 h-4"></i>
+      </button>
+      <button data-tool="line" onclick="addLine(); setTool('select');" title="Line Tool (L)" class="tool-btn w-8 h-8 rounded flex items-center justify-center text-ps-muted transition">
+        <i data-lucide="minus" class="w-4 h-4 -rotate-45"></i>
+      </button>
+      <div class="w-6 h-px bg-ps-border my-1"></div>
+      <button onclick="triggerUpload()" title="Upload Image / Logo (PNG, JPG, SVG)" class="tool-btn w-8 h-8 rounded flex items-center justify-center text-ps-muted transition">
+        <i data-lucide="image-plus" class="w-4 h-4"></i>
+      </button>
+      <button onclick="fitToScreen()" title="Zoom / Fit View (Z / Cmd+0)" class="tool-btn w-8 h-8 rounded flex items-center justify-center text-ps-muted transition">
+        <i data-lucide="search" class="w-4 h-4"></i>
+      </button>
+
+      <!-- Hidden file input -->
+      <input id="file-upload" type="file" accept=".psd,.svg,.png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/svg+xml,image/webp,image/vnd.adobe.photoshop" class="hidden" onchange="handleFileInput(event)" />
+
+      <!-- Bottom Quick Hint -->
+      <div class="mt-auto text-[9px] text-ps-muted/60 font-mono text-center leading-tight">
+        Space<br/>Pan
+      </div>
+    </aside>
+
+    <!-- CENTER WORKSPACE / ARTBOARD -->
+    <main id="workspace-viewport" class="flex-1 flex items-center justify-center relative">
+      <div id="canvas-wrapper" class="relative shadow-2xl">
+        <canvas id="c"></canvas>
+      </div>
+
+      <!-- Drag & Drop Overlay -->
+      <div id="drop-overlay" class="hidden absolute inset-0 bg-blue-600/20 border-2 border-dashed border-blue-500 backdrop-blur-[2px] z-40 items-center justify-center pointer-events-none">
+        <div class="bg-ps-panel border border-blue-500 px-5 py-3 rounded-lg shadow-2xl text-center">
+          <p class="text-sm font-semibold text-white">Drop .PSD / .SVG / PNG / JPG</p>
+          <p class="text-[11px] text-ps-muted">Imports layers, editable text, and vector paths directly</p>
+        </div>
+      </div>
+
+      <!-- Workspace Bottom Status Hint -->
+      <div class="absolute bottom-2 left-3 px-2 py-0.5 rounded bg-black/50 text-[10px] text-ps-muted font-mono pointer-events-none">
+        Shortcuts: V Move · T Text · U Rect · O Circle · Ctrl+J Duplicate · Ctrl+0 Fit
+      </div>
+    </main>
+
+    <!-- RIGHT DOCKED PANELS (Properties & Layers) -->
+    <aside class="w-64 bg-ps-panel border-l border-ps-border flex flex-col shrink-0 z-20 min-h-0">
+
+      <!-- PROPERTIES PANEL -->
+      <section class="border-b border-ps-border flex flex-col shrink-0">
+        <div class="h-7 bg-ps-panelAlt px-3 flex items-center justify-between border-b border-ps-border">
+          <span class="font-semibold text-[11px] uppercase tracking-wider text-ps-muted">Properties</span>
+          <span id="prop-type-badge" class="text-[10px] text-blue-400 font-mono">None</span>
+        </div>
+
+        <div id="properties-body" class="p-3 space-y-2.5">
+          <!-- X / Y / W / H in mm -->
+          <div class="grid grid-cols-2 gap-2">
+            <label class="flex items-center bg-ps-canvas border border-ps-border rounded px-1.5 py-1 focus-within:border-blue-500">
+              <span class="text-ps-muted w-4 text-[10px]">X</span>
+              <input id="prop-x" type="number" step="0.5" onchange="applyPropMM('x', this.value)" class="w-full bg-transparent text-white font-mono text-[11px] outline-none text-right" />
+              <span class="text-ps-muted text-[9px] ml-1">mm</span>
+            </label>
+            <label class="flex items-center bg-ps-canvas border border-ps-border rounded px-1.5 py-1 focus-within:border-blue-500">
+              <span class="text-ps-muted w-4 text-[10px]">Y</span>
+              <input id="prop-y" type="number" step="0.5" onchange="applyPropMM('y', this.value)" class="w-full bg-transparent text-white font-mono text-[11px] outline-none text-right" />
+              <span class="text-ps-muted text-[9px] ml-1">mm</span>
+            </label>
+            <label class="flex items-center bg-ps-canvas border border-ps-border rounded px-1.5 py-1 focus-within:border-blue-500">
+              <span class="text-ps-muted w-4 text-[10px]">W</span>
+              <input id="prop-w" type="number" step="0.5" min="1" onchange="applyPropMM('w', this.value)" class="w-full bg-transparent text-white font-mono text-[11px] outline-none text-right" />
+              <span class="text-ps-muted text-[9px] ml-1">mm</span>
+            </label>
+            <label class="flex items-center bg-ps-canvas border border-ps-border rounded px-1.5 py-1 focus-within:border-blue-500">
+              <span class="text-ps-muted w-4 text-[10px]">H</span>
+              <input id="prop-h" type="number" step="0.5" min="1" onchange="applyPropMM('h', this.value)" class="w-full bg-transparent text-white font-mono text-[11px] outline-none text-right" />
+              <span class="text-ps-muted text-[9px] ml-1">mm</span>
+            </label>
+          </div>
+
+          <!-- Angle & Opacity -->
+          <div class="grid grid-cols-2 gap-2 items-center">
+            <label class="flex items-center bg-ps-canvas border border-ps-border rounded px-1.5 py-1 focus-within:border-blue-500">
+              <span class="text-ps-muted text-[10px] mr-1">∠</span>
+              <input id="prop-angle" type="number" step="1" onchange="applyProp('angle', parseFloat(this.value) || 0)" class="w-full bg-transparent text-white font-mono text-[11px] outline-none text-right" />
+              <span class="text-ps-muted text-[9px] ml-1">°</span>
+            </label>
+            <div class="flex flex-col gap-0.5">
+              <div class="flex justify-between text-[10px] text-ps-muted">
+                <span>Opacity</span>
+                <span id="prop-opacity-val" class="font-mono text-white">100%</span>
+              </div>
+              <input id="prop-opacity" type="range" min="0" max="100" value="100" oninput="applyOpacity(this.value)" class="w-full h-1" />
+            </div>
+          </div>
+
+          <!-- Fill Hex & Picker -->
+          <div class="flex items-center gap-2 pt-1 border-t border-ps-border">
+            <span class="text-ps-muted text-[10px] w-9">Fill</span>
+            <input id="prop-fill-picker" type="color" value="#1e293b" onchange="applyFillHex(this.value)" class="w-6 h-6 shrink-0" />
+            <input id="prop-fill-hex" type="text" value="#1e293b" onchange="applyFillHex(this.value)" class="flex-1 bg-ps-canvas border border-ps-border rounded px-1.5 py-1 text-white font-mono text-[11px] outline-none focus:border-blue-500 uppercase" />
+          </div>
+
+          <!-- Stroke Picker & Width -->
+          <div class="flex items-center gap-2">
+            <span class="text-ps-muted text-[10px] w-9">Stroke</span>
+            <input id="prop-stroke-picker" type="color" value="#000000" onchange="updateSelectedStyle('stroke', this.value)" class="w-6 h-6 shrink-0" />
+            <input id="prop-stroke-width" type="number" min="0" max="50" step="0.5" value="0" onchange="updateSelectedStyle('strokeWidth', parseFloat(this.value) || 0)" class="w-16 bg-ps-canvas border border-ps-border rounded px-1.5 py-1 text-white font-mono text-[11px] outline-none focus:border-blue-500" />
+            <span class="text-ps-muted text-[10px]">px</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- LAYERS PANEL -->
+      <section class="flex-1 flex flex-col min-h-0">
+        <div class="h-7 bg-ps-panelAlt px-3 flex items-center justify-between border-b border-ps-border shrink-0">
+          <span class="font-semibold text-[11px] uppercase tracking-wider text-ps-muted">Layers</span>
+          <span id="layer-count" class="text-[10px] text-ps-muted font-mono">0</span>
+        </div>
+
+        <!-- Layer List -->
+        <div id="layers-list" class="flex-1 overflow-y-auto p-1.5 space-y-0.5">
+          <!-- Populated dynamically -->
+        </div>
+
+        <!-- Layers Footer Action Bar -->
+        <div class="h-8 bg-ps-panelAlt border-t border-ps-border px-2 flex items-center justify-between shrink-0">
+          <div class="flex items-center gap-0.5">
+            <button onclick="bringForward()" title="Bring Forward" class="p-1.5 rounded hover:bg-ps-hover text-ps-muted hover:text-white"><i data-lucide="arrow-up" class="w-3.5 h-3.5"></i></button>
+            <button onclick="sendBackward()" title="Send Backward" class="p-1.5 rounded hover:bg-ps-hover text-ps-muted hover:text-white"><i data-lucide="arrow-down" class="w-3.5 h-3.5"></i></button>
+          </div>
+          <div class="flex items-center gap-0.5">
+            <button onclick="duplicateSelected()" title="Duplicate Layer (Cmd/Ctrl+J)" class="p-1.5 rounded hover:bg-ps-hover text-ps-muted hover:text-white"><i data-lucide="copy" class="w-3.5 h-3.5"></i></button>
+            <button onclick="deleteSelected()" title="Delete Layer (Delete)" class="p-1.5 rounded hover:bg-red-500/20 text-ps-muted hover:text-red-400"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>
+          </div>
+        </div>
+      </section>
+    </aside>
+  </div>
+
+  <!-- ================= CUSTOM NEW DOCUMENT MODAL ================= -->
+  <div id="new-doc-modal" class="hidden fixed inset-0 bg-black/70 z-50 flex items-center justify-center p-4">
+    <div class="bg-ps-panel border border-ps-border rounded-lg shadow-2xl w-full max-w-xs overflow-hidden">
+      <div class="px-4 py-2.5 bg-ps-panelAlt border-b border-ps-border flex items-center justify-between">
+        <span class="font-semibold text-white text-xs">New Print Document</span>
+        <button onclick="closeNewDocModal()" class="text-ps-muted hover:text-white"><i data-lucide="x" class="w-4 h-4"></i></button>
+      </div>
+      <div class="p-4 space-y-3">
+        <div class="grid grid-cols-2 gap-3">
+          <label class="block">
+            <span class="text-[10px] text-ps-muted">Width (mm)</span>
+            <input id="custom-w-mm" type="number" value="210" min="10" max="3000" class="mt-1 w-full bg-ps-canvas border border-ps-border rounded px-2 py-1 text-white font-mono outline-none focus:border-blue-500" />
+          </label>
+          <label class="block">
+            <span class="text-[10px] text-ps-muted">Height (mm)</span>
+            <input id="custom-h-mm" type="number" value="297" min="10" max="3000" class="mt-1 w-full bg-ps-canvas border border-ps-border rounded px-2 py-1 text-white font-mono outline-none focus:border-blue-500" />
+          </label>
+        </div>
+        <p class="text-[10px] text-ps-muted">Exports exclude Bleed (3mm) and Safe Area (5mm) guide overlays automatically.</p>
+      </div>
+      <div class="px-4 py-2.5 bg-ps-panelAlt border-t border-ps-border flex justify-end gap-2">
+        <button onclick="closeNewDocModal()" class="px-3 py-1 rounded bg-ps-canvas border border-ps-border hover:bg-ps-hover text-xs">Cancel</button>
+        <button onclick="applyCustomDoc()" class="px-3 py-1 rounded bg-blue-600 hover:bg-blue-500 text-white text-xs font-medium">Create</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div id="toast" class="hidden fixed bottom-6 left-1/2 -translate-x-1/2 bg-blue-600 text-white px-4 py-1.5 rounded-full shadow-lg text-xs font-medium z-50 toast-anim"></div>
+
+  <script>
+    // =========================================================================
+    // CORE STATE, CONSTANTS & FABRIC.JS INITIALIZATION
+    // =========================================================================
+    const MM_TO_PX = 96 / 25.4; // 96 CSS DPI standard (~3.7795 px/mm)
+    const mmToPx = (mm) => mm * MM_TO_PX;
+    const pxToMM = (px) => px / MM_TO_PX;
+
+    const PRESETS = {
+      label_105x60: { name: 'Label Botol 105×60 mm', w: 105, h: 60 },
+      a4_portrait:  { name: 'A4 Portrait 210×297 mm', w: 210, h: 297 },
+      a3_plus:      { name: 'A3+ Print 329×483 mm', w: 329, h: 483 },
+      box_40x125:   { name: 'Box Face 40×125 mm', w: 40, h: 125 },
+    };
+
+    let docWidthMM = 105;
+    let docHeightMM = 60;
+    let showBleed = true;
+    let showGrid = false;
+    let renderGuidesEnabled = true;
+    let currentZoom = 1;
+    let layerCounter = 1;
+
+    // Undo / Redo state
+    let historyStack = [];
+    let historyIndex = -1;
+    let isRestoringHistory = false;
+
+    // Pan state
+    let spacePressed = false;
+    let isPanning = false;
+    let panStartX = 0;
+    let panStartY = 0;
+    let panOffsetX = 0;
+    let panOffsetY = 0;
+
+    // DOM References
+    const viewport = document.getElementById('workspace-viewport');
+    const canvasWrapper = document.getElementById('canvas-wrapper');
+
+    // Initialize Fabric.js Canvas
+    const canvas = new fabric.Canvas('c', {
+      width: mmToPx(docWidthMM),
+      height: mmToPx(docHeightMM),
+      backgroundColor: '#ffffff',
+      preserveObjectStacking: true,
+      selectionColor: 'rgba(59, 130, 246, 0.15)',
+      selectionBorderColor: '#3b82f6',
+      selectionLineWidth: 1,
+    });
+
+    // Draw Bleed (3mm), Safe Area (5mm) & optional Grid overlays (excluded from exports)
+    canvas.on('after:render', () => {
+      if (!renderGuidesEnabled) return;
+      const ctx = canvas.getContext();
+      const w = canvas.getWidth();
+      const h = canvas.getHeight();
+      ctx.save();
+
+      if (showGrid) {
+        const step = mmToPx(5);
+        ctx.strokeStyle = 'rgba(0, 0, 0, 0.06)';
+        ctx.lineWidth = 0.5;
+        ctx.beginPath();
+        for (let x = step; x < w; x += step) {
+          ctx.moveTo(x, 0);
+          ctx.lineTo(x, h);
+        }
+        for (let y = step; y < h; y += step) {
+          ctx.moveTo(0, y);
+          ctx.lineTo(w, y);
+        }
+        ctx.stroke();
+      }
+
+      if (showBleed) {
+        // 3mm Bleed indicator (inset red dashed line)
+        const bleed = mmToPx(3);
+        ctx.strokeStyle = 'rgba(239, 68, 68, 0.6)';
+        ctx.lineWidth = 1;
+        ctx.setLineDash([4, 3]);
+        ctx.strokeRect(bleed, bleed, Math.max(0, w - bleed * 2), Math.max(0, h - bleed * 2));
+
+        // 5mm Safe Area indicator (inset cyan dashed line)
+        const safe = mmToPx(5);
+        ctx.strokeStyle = 'rgba(14, 165, 233, 0.65)';
+        ctx.lineWidth = 1;
+        ctx.setLineDash([2, 3]);
+        ctx.strokeRect(safe, safe, Math.max(0, w - safe * 2), Math.max(0, h - safe * 2));
+      }
+
+      ctx.restore();
+    });
+
+    // =========================================================================
+    // HELPER FUNCTIONS
+    // =========================================================================
+    let toastTimer = null;
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      if (!el) return;
+      el.textContent = msg;
+      el.classList.remove('hidden');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => el.classList.add('hidden'), 2600);
+    }
+
+    function tagObject(obj, name) {
+      obj.customName = name || `Layer ${layerCounter++}`;
+      obj.id = 'obj_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+      return obj;
+    }
+
+    function updateArtboardSize(wMM, hMM, clearCanvas = false) {
+      docWidthMM = wMM;
+      docHeightMM = hMM;
+      if (clearCanvas) canvas.clear();
+      canvas.setWidth(mmToPx(wMM));
+      canvas.setHeight(mmToPx(hMM));
+      canvas.setBackgroundColor('#ffffff', canvas.renderAll.bind(canvas));
+      document.getElementById('doc-dim-label').textContent = `${wMM} × ${hMM} mm`;
+      fitToScreen();
+      renderLayers();
+    }
+
+    function applyTransform() {
+      canvasWrapper.style.transform = `translate(${panOffsetX}px, ${panOffsetY}px) scale(${currentZoom})`;
+      document.getElementById('zoom-readout').textContent = `${Math.round(currentZoom * 100)}%`;
+    }
+
+    function fitToScreen() {
+      if (!viewport) return;
+      const pad = 64;
+      const vw = Math.max(100, viewport.clientWidth - pad);
+      const vh = Math.max(100, viewport.clientHeight - pad);
+      const cw = canvas.getWidth();
+      const ch = canvas.getHeight();
+      currentZoom = Math.max(0.1, Math.min(vw / cw, vh / ch, 4));
+      panOffsetX = 0;
+      panOffsetY = 0;
+      applyTransform();
+    }
+
+    function zoomBy(delta) {
+      currentZoom = Math.max(0.1, Math.min(6, currentZoom + delta));
+      applyTransform();
+    }
+
+    function toggleBleed() {
+      showBleed = !showBleed;
+      const btn = document.getElementById('btn-bleed');
+      btn.className = showBleed
+        ? 'px-2 py-1 rounded text-[11px] bg-blue-600/20 text-blue-400 border border-blue-500/40 hover:bg-blue-600/30 flex items-center gap-1 transition'
+        : 'px-2 py-1 rounded text-[11px] bg-ps-canvas text-ps-muted border border-ps-border hover:text-white flex items-center gap-1 transition';
+      canvas.renderAll();
+    }
+
+    function toggleGrid() {
+      showGrid = !showGrid;
+      const btn = document.getElementById('btn-grid');
+      btn.className = showGrid
+        ? 'px-2 py-1 rounded text-[11px] bg-blue-600/20 text-blue-400 border border-blue-500/40 hover:bg-blue-600/30 flex items-center gap-1 transition'
+        : 'px-2 py-1 rounded text-[11px] bg-ps-canvas text-ps-muted border border-ps-border hover:text-white flex items-center gap-1 transition';
+      canvas.renderAll();
+    }
+
+    function setTool(tool) {
+      document.querySelectorAll('.tool-btn').forEach(b => b.classList.remove('active'));
+      const activeBtn = document.querySelector(`.tool-btn[data-tool="${tool}"]`);
+      if (activeBtn) activeBtn.classList.add('active');
+      const labels = { select: 'Move', text: 'Type', rect: 'Rectangle', roundrect: 'Rounded Rect', circle: 'Ellipse', line: 'Line' };
+      document.getElementById('active-tool-label').textContent = labels[tool] || 'Move';
+    }
+
+    // Space + Drag Panning on Workspace
+    viewport.addEventListener('mousedown', (e) => {
+      if (!spacePressed) return;
+      isPanning = true;
+      panStartX = e.clientX - panOffsetX;
+      panStartY = e.clientY - panOffsetY;
+      viewport.style.cursor = 'grabbing';
+    });
+    window.addEventListener('mousemove', (e) => {
+      if (!isPanning) return;
+      panOffsetX = e.clientX - panStartX;
+      panOffsetY = e.clientY - panStartY;
+      applyTransform();
+    });
+    window.addEventListener('mouseup', () => {
+      if (isPanning) {
+        isPanning = false;
+        viewport.style.cursor = spacePressed ? 'grab' : 'default';
+      }
+    });
+
+    // =========================================================================
+    // SHAPE & TEXT CREATION TOOLS
+    // =========================================================================
+    function addText() {
+      const obj = tagObject(new fabric.IText('Double-click to edit', {
+        left: canvas.getWidth() / 2 - 60,
+        top: canvas.getHeight() / 2 - 12,
+        fontFamily: 'Inter',
+        fontSize: 18,
+        fill: '#0f172a',
+      }), `Text ${layerCounter}`);
+      canvas.add(obj).setActiveObject(obj);
+      canvas.renderAll();
+      renderLayers();
+      syncProperties();
+      saveHistory();
+    }
+
+    function addRect(rounded = false) {
+      const obj = tagObject(new fabric.Rect({
+        left: canvas.getWidth() / 2 - 35,
+        top: canvas.getHeight() / 2 - 25,
+        width: 70,
+        height: 50,
+        rx: rounded ? 8 : 0,
+        ry: rounded ? 8 : 0,
+        fill: '#3b82f6',
+        strokeWidth: 0,
+      }), rounded ? `Rounded Rect ${layerCounter}` : `Rectangle ${layerCounter}`);
+      canvas.add(obj).setActiveObject(obj);
+      canvas.renderAll();
+      renderLayers();
+      syncProperties();
+      saveHistory();
+    }
+
+    function addCircle() {
+      const obj = tagObject(new fabric.Circle({
+        left: canvas.getWidth() / 2 - 25,
+        top: canvas.getHeight() / 2 - 25,
+        radius: 25,
+        fill: '#10b981',
+        strokeWidth: 0,
+      }), `Circle ${layerCounter}`);
+      canvas.add(obj).setActiveObject(obj);
+      canvas.renderAll();
+      renderLayers();
+      syncProperties();
+      saveHistory();
+    }
+
+    function addLine() {
+      const obj = tagObject(new fabric.Line([0, 0, 80, 0], {
+        left: canvas.getWidth() / 2 - 40,
+        top: canvas.getHeight() / 2,
+        stroke: '#0f172a',
+        strokeWidth: 2,
+      }), `Line ${layerCounter}`);
+      canvas.add(obj).setActiveObject(obj);
+      canvas.renderAll();
+      renderLayers();
+      syncProperties();
+      saveHistory();
+    }
+
+    // =========================================================================
+    // IMAGE / SVG / PSD UPLOAD & DRAG-DROP
+    // =========================================================================
+    function triggerUpload() {
+      document.getElementById('file-upload').click();
+    }
+
+    function handleFileInput(e) {
+      const file = e.target.files[0];
+      if (file) loadUploadedFile(file);
+      e.target.value = '';
+    }
+
+    // Helper: extract CSS color from ag-psd color object
+    function psdColorToHex(colorObj) {
+      if (!colorObj) return '#000000';
+      const r = Math.max(0, Math.min(255, Math.round(colorObj.r ?? (colorObj.red ?? 0))));
+      const g = Math.max(0, Math.min(255, Math.round(colorObj.g ?? (colorObj.green ?? 0))));
+      const b = Math.max(0, Math.min(255, Math.round(colorObj.b ?? (colorObj.blue ?? 0))));
+      return '#' + [r, g, b].map(v => v.toString(16).padStart(2, '0')).join('');
+    }
+
+    // Parse .PSD file client-side with ag-psd and import layers recursively
+    async function loadPsdFile(file) {
+      if (typeof window.readPsd !== 'function') {
+        showToast('PSD parser is still loading, please try again...');
+        return;
+      }
+
+      showToast(`Parsing ${file.name}...`);
+      try {
+        const buffer = await file.arrayBuffer();
+        const psd = window.readPsd(buffer, {
+          skipCompositeImageData: false,
+          skipLayerImageData: false,
+          skipThumbnail: true,
+        });
+
+        const psdWidth = psd.width || canvas.getWidth();
+        const psdHeight = psd.height || canvas.getHeight();
+        const scaleX = canvas.getWidth() / psdWidth;
+        const scaleY = canvas.getHeight() / psdHeight;
+        const uniformScale = Math.min(scaleX, scaleY, 1);
+
+        let importedCount = 0;
+
+        async function processLayers(layers) {
+          if (!Array.isArray(layers)) return;
+          // ag-psd stores bottom-to-top or top-to-bottom depending on file; iterate sequentially
+          for (const layer of layers) {
+            if (layer.children && layer.children.length > 0) {
+              await processLayers(layer.children);
+              continue;
+            }
+
+            const opacity = typeof layer.opacity === 'number'
+              ? (layer.opacity > 1 ? layer.opacity / 255 : layer.opacity)
+              : 1;
+            const visible = !layer.hidden;
+            const name = layer.name || `PSD Layer ${layerCounter++}`;
+
+            // Text Layer -> Editable fabric.IText
+            if (layer.text && layer.text.text) {
+              try {
+                const rawText = String(layer.text.text).replace(/\r/g, '\n');
+                const style = layer.text.style || {};
+                const fontSize = Math.max(8, Math.round((style.fontSize || 24) * uniformScale));
+                const fillColor = psdColorToHex(style.fillColor);
+                const left = (layer.left || 0) * uniformScale;
+                const top = (layer.top || 0) * uniformScale;
+
+                const itext = new fabric.IText(rawText, {
+                  left,
+                  top,
+                  fontSize,
+                  fill: fillColor,
+                  fontFamily: 'Inter',
+                  opacity,
+                  visible,
+                });
+                tagObject(itext, name);
+                canvas.add(itext);
+                importedCount++;
+                continue;
+              } catch (err) {
+                console.warn('Could not convert PSD text layer, falling back to raster:', name, err);
+              }
+            }
+
+            // Pixel / Image Layer -> fabric.Image
+            if (layer.canvas) {
+              try {
+                const dataUrl = layer.canvas.toDataURL('image/png');
+                await new Promise((resolve) => {
+                  fabric.Image.fromURL(dataUrl, (img) => {
+                    img.set({
+                      left: (layer.left || 0) * uniformScale,
+                      top: (layer.top || 0) * uniformScale,
+                      scaleX: uniformScale,
+                      scaleY: uniformScale,
+                      opacity,
+                      visible,
+                    });
+                    tagObject(img, name);
+                    canvas.add(img);
+                    importedCount++;
+                    resolve();
+                  });
+                });
+              } catch (err) {
+                console.warn('Skipped unrasterizable PSD layer:', name, err);
+              }
+            }
+          }
+        }
+
+        if (psd.children && psd.children.length > 0) {
+          await processLayers(psd.children);
+        } else if (psd.canvas) {
+          const dataUrl = psd.canvas.toDataURL('image/png');
+          await new Promise((resolve) => {
+            fabric.Image.fromURL(dataUrl, (img) => {
+              img.set({ left: 0, top: 0, scaleX: uniformScale, scaleY: uniformScale });
+              tagObject(img, file.name);
+              canvas.add(img);
+              importedCount++;
+              resolve();
+            });
+          });
+        }
+
+        canvas.renderAll();
+        renderLayers();
+        syncProperties();
+        saveHistory();
+        showToast(importedCount > 0 ? `Imported ${importedCount} layer(s) from PSD!` : 'No importable layers found in PSD');
+      } catch (err) {
+        console.error('PSD Import Error:', err);
+        showToast('Failed to parse PSD file (try saving with Maximize Compatibility)');
+      }
+    }
+
+    function loadUploadedFile(file) {
+      const nameLower = (file.name || '').toLowerCase();
+      if (nameLower.endsWith('.psd') || file.type === 'image/vnd.adobe.photoshop') {
+        loadPsdFile(file);
+        return;
+      }
+
+      const reader = new FileReader();
+      if (file.type === 'image/svg+xml' || nameLower.endsWith('.svg')) {
+        reader.onload = (f) => {
+          fabric.loadSVGFromString(f.target.result, (objects, options) => {
+            const obj = fabric.util.groupSVGElements(objects, options);
+            obj.scaleToWidth(Math.min(canvas.getWidth() * 0.4, 150));
+            canvas.centerObject(obj);
+            tagObject(obj, `SVG: ${file.name.slice(0, 14)}`);
+            canvas.add(obj).setActiveObject(obj);
+            canvas.renderAll();
+            saveHistory();
+            showToast('SVG added as vector layer');
+          });
+        };
+        reader.readAsText(file);
+      } else {
+        reader.onload = (f) => {
+          fabric.Image.fromURL(f.target.result, (img) => {
+            img.scaleToWidth(Math.min(canvas.getWidth() * 0.45, 180));
+            canvas.centerObject(img);
+            tagObject(img, `Image: ${file.name.slice(0, 12)}`);
+            canvas.add(img).setActiveObject(img);
+            canvas.renderAll();
+            saveHistory();
+            showToast('Image added to canvas');
+          });
+        };
+        reader.readAsDataURL(file);
+      }
+    }
+
+    // Drag & Drop handlers on workspace
+    const dropOverlay = document.getElementById('drop-overlay');
+    viewport.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      dropOverlay.classList.add('active');
+    });
+    viewport.addEventListener('dragleave', () => {
+      dropOverlay.classList.remove('active');
+    });
+    viewport.addEventListener('drop', (e) => {
+      e.preventDefault();
+      dropOverlay.classList.remove('active');
+      const file = e.dataTransfer.files[0];
+      if (file) loadUploadedFile(file);
+    });
+
+    // =========================================================================
+    // PROPERTIES & CONTEXTUAL OPTIONS SYNC
+    // =========================================================================
+    function syncProperties() {
+      const obj = canvas.getActiveObject();
+      const badge = document.getElementById('prop-type-badge');
+      const textGroup = document.getElementById('opt-text-group');
+
+      if (!obj) {
+        badge.textContent = 'None';
+        textGroup.classList.add('hidden');
+        textGroup.classList.remove('flex');
+        return;
+      }
+
+      badge.textContent = obj.type.toUpperCase();
+      document.getElementById('prop-x').value = pxToMM(obj.left).toFixed(1);
+      document.getElementById('prop-y').value = pxToMM(obj.top).toFixed(1);
+      document.getElementById('prop-w').value = pxToMM(obj.getScaledWidth()).toFixed(1);
+      document.getElementById('prop-h').value = pxToMM(obj.getScaledHeight()).toFixed(1);
+      document.getElementById('prop-angle').value = Math.round(obj.angle || 0);
+
+      const op = Math.round((obj.opacity ?? 1) * 100);
+      document.getElementById('prop-opacity').value = op;
+      document.getElementById('prop-opacity-val').textContent = op + '%';
+
+      const fillHex = (typeof obj.fill === 'string' && obj.fill.startsWith('#')) ? obj.fill : '#000000';
+      document.getElementById('prop-fill-picker').value = fillHex;
+      document.getElementById('prop-fill-hex').value = fillHex;
+      document.getElementById('opt-fill').value = fillHex;
+
+      const strokeHex = (typeof obj.stroke === 'string' && obj.stroke.startsWith('#')) ? obj.stroke : '#000000';
+      document.getElementById('prop-stroke-picker').value = strokeHex;
+      document.getElementById('opt-stroke').value = strokeHex;
+      document.getElementById('prop-stroke-width').value = obj.strokeWidth || 0;
+      document.getElementById('opt-stroke-width').value = obj.strokeWidth || 0;
+
+      if (obj.type === 'i-text' || obj.type === 'text') {
+        textGroup.classList.remove('hidden');
+        textGroup.classList.add('flex');
+        document.getElementById('opt-font-family').value = obj.fontFamily || 'Inter';
+        document.getElementById('opt-font-weight').value = String(obj.fontWeight || '400');
+        document.getElementById('opt-font-size').value = Math.round(obj.fontSize || 24);
+      } else {
+        textGroup.classList.add('hidden');
+        textGroup.classList.remove('flex');
+      }
+    }
+
+    function applyPropMM(prop, valMM) {
+      const obj = canvas.getActiveObject();
+      if (!obj) return;
+      const val = parseFloat(valMM);
+      if (isNaN(val)) return;
+
+      if (prop === 'x') obj.set('left', mmToPx(val));
+      if (prop === 'y') obj.set('top', mmToPx(val));
+      if (prop === 'w' && val > 0) obj.scaleToWidth(mmToPx(val));
+      if (prop === 'h' && val > 0) obj.scaleToHeight(mmToPx(val));
+      obj.setCoords();
+      canvas.renderAll();
+      saveHistory();
+    }
+
+    function applyProp(prop, val) {
+      const obj = canvas.getActiveObject();
+      if (!obj) return;
+      obj.set(prop, val);
+      obj.setCoords();
+      canvas.renderAll();
+      saveHistory();
+    }
+
+    function applyOpacity(val) {
+      const obj = canvas.getActiveObject();
+      if (!obj) return;
+      obj.set('opacity', parseFloat(val) / 100);
+      document.getElementById('prop-opacity-val').textContent = val + '%';
+      canvas.renderAll();
+    }
+
+    function applyFillHex(hex) {
+      if (!hex.startsWith('#')) hex = '#' + hex;
+      updateSelectedStyle('fill', hex);
+      document.getElementById('prop-fill-picker').value = hex;
+      document.getElementById('prop-fill-hex').value = hex;
+      document.getElementById('opt-fill').value = hex;
+    }
+
+    function updateSelectedStyle(prop, val) {
+      const obj = canvas.getActiveObject();
+      if (!obj) return;
+      obj.set(prop, val);
+      canvas.renderAll();
+      saveHistory();
+      renderLayers();
+    }
+
+    function alignObject(dir) {
+      const obj = canvas.getActiveObject();
+      if (!obj) return;
+      const w = canvas.getWidth();
+      const h = canvas.getHeight();
+      const ow = obj.getScaledWidth();
+      const oh = obj.getScaledHeight();
+
+      if (dir === 'left') obj.set('left', 0);
+      if (dir === 'centerH') obj.set('left', (w - ow) / 2);
+      if (dir === 'right') obj.set('left', w - ow);
+      if (dir === 'top') obj.set('top', 0);
+      if (dir === 'centerV') obj.set('top', (h - oh) / 2);
+      if (dir === 'bottom') obj.set('top', h - oh);
+      obj.setCoords();
+      canvas.renderAll();
+      saveHistory();
+      syncProperties();
+    }
+
+    // =========================================================================
+    // LAYERS PANEL
+    // =========================================================================
+    function renderLayers() {
+      const list = document.getElementById('layers-list');
+      const objects = canvas.getObjects().slice().reverse(); // Topmost first
+      const active = canvas.getActiveObject();
+      document.getElementById('layer-count').textContent = objects.length;
+
+      list.innerHTML = '';
+      objects.forEach((obj) => {
+        const isActive = obj === active;
+        const isHidden = !obj.visible;
+        const isLocked = obj.lockMovementX && obj.lockMovementY;
+        const name = obj.customName || (obj.type === 'i-text' ? `Text: ${obj.text.slice(0, 12)}` : obj.type);
+
+        const row = document.createElement('div');
+        row.className = `flex items-center gap-1.5 px-2 py-1.5 rounded cursor-pointer text-[11px] transition ${
+          isActive ? 'bg-blue-600 text-white' : 'hover:bg-ps-hover text-ps-text'
+        }`;
+        row.onclick = () => {
+          if (!isLocked && obj.visible) {
+            canvas.setActiveObject(obj);
+            canvas.renderAll();
+            syncProperties();
+            renderLayers();
+          }
+        };
+
+        // Visibility Eye Button
+        const eyeBtn = document.createElement('button');
+        eyeBtn.className = `p-0.5 rounded hover:bg-black/20 ${isHidden ? 'opacity-30' : 'opacity-80'}`;
+        eyeBtn.innerHTML = isHidden
+          ? `<i data-lucide="eye-off" class="w-3.5 h-3.5"></i>`
+          : `<i data-lucide="eye" class="w-3.5 h-3.5"></i>`;
+        eyeBtn.onclick = (e) => {
+          e.stopPropagation();
+          obj.visible = !obj.visible;
+          if (!obj.visible && canvas.getActiveObject() === obj) canvas.discardActiveObject();
+          canvas.renderAll();
+          renderLayers();
+        };
+
+        // Label
+        const label = document.createElement('span');
+        label.className = `flex-1 truncate ${isHidden ? 'line-through opacity-50' : ''}`;
+        label.textContent = name;
+
+        // Lock Button
+        const lockBtn = document.createElement('button');
+        lockBtn.className = `p-0.5 rounded hover:bg-black/20 ${isLocked ? 'text-amber-300' : 'opacity-40 hover:opacity-100'}`;
+        lockBtn.innerHTML = isLocked
+          ? `<i data-lucide="lock" class="w-3 h-3"></i>`
+          : `<i data-lucide="unlock" class="w-3 h-3"></i>`;
+        lockBtn.onclick = (e) => {
+          e.stopPropagation();
+          const lock = !isLocked;
+          obj.set({
+            lockMovementX: lock, lockMovementY: lock,
+            lockScalingX: lock, lockScalingY: lock,
+            lockRotation: lock, selectable: !lock
+          });
+          if (lock && canvas.getActiveObject() === obj) canvas.discardActiveObject();
+          canvas.renderAll();
+          renderLayers();
+        };
+
+        row.appendChild(eyeBtn);
+        row.appendChild(label);
+        row.appendChild(lockBtn);
+        list.appendChild(row);
+      });
+
+      lucide.createIcons();
+    }
+
+    function bringForward() {
+      const obj = canvas.getActiveObject();
+      if (!obj) return;
+      canvas.bringForward(obj);
+      canvas.renderAll();
+      renderLayers();
+      saveHistory();
+    }
+
+    function sendBackward() {
+      const obj = canvas.getActiveObject();
+      if (!obj) return;
+      canvas.sendBackwards(obj);
+      canvas.renderAll();
+      renderLayers();
+      saveHistory();
+    }
+
+    function duplicateSelected() {
+      const obj = canvas.getActiveObject();
+      if (!obj) return;
+      obj.clone((cloned) => {
+        cloned.set({ left: obj.left + 12, top: obj.top + 12 });
+        tagObject(cloned, (obj.customName || 'Layer') + ' Copy');
+        canvas.add(cloned).setActiveObject(cloned);
+        canvas.renderAll();
+        saveHistory();
+        showToast('Layer duplicated');
+      });
+    }
+
+    function deleteSelected() {
+      const obj = canvas.getActiveObject();
+      if (!obj) return;
+      canvas.remove(obj);
+      canvas.discardActiveObject();
+      canvas.renderAll();
+      renderLayers();
+      saveHistory();
+    }
+
+    // =========================================================================
+    // UNDO / REDO HISTORY STACK
+    // =========================================================================
+    function saveHistory() {
+      if (isRestoringHistory) return;
+      const json = JSON.stringify(canvas.toJSON(['customName', 'id']));
+      historyStack = historyStack.slice(0, historyIndex + 1);
+      historyStack.push(json);
+      if (historyStack.length > 40) historyStack.shift();
+      historyIndex = historyStack.length - 1;
+    }
+
+    function undo() {
+      if (historyIndex <= 0) return;
+      isRestoringHistory = true;
+      historyIndex--;
+      canvas.loadFromJSON(historyStack[historyIndex], () => {
+        canvas.renderAll();
+        renderLayers();
+        syncProperties();
+        isRestoringHistory = false;
+      });
+    }
+
+    function redo() {
+      if (historyIndex >= historyStack.length - 1) return;
+      isRestoringHistory = true;
+      historyIndex++;
+      canvas.loadFromJSON(historyStack[historyIndex], () => {
+        canvas.renderAll();
+        renderLayers();
+        syncProperties();
+        isRestoringHistory = false;
+      });
+    }
+
+    // =========================================================================
+    // EXPORT (SVG VECTOR & 300 DPI PNG) — EXCLUDING GUIDES
+    // =========================================================================
+    function exportSVG() {
+      canvas.discardActiveObject();
+      renderGuidesEnabled = false;
+      canvas.renderAll();
+
+      const svg = canvas.toSVG({
+        width: `${docWidthMM}mm`,
+        height: `${docHeightMM}mm`,
+        viewBox: { x: 0, y: 0, width: canvas.getWidth(), height: canvas.getHeight() }
+      });
+
+      const blob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `THALES_${docWidthMM}x${docHeightMM}mm.svg`;
+      a.click();
+      URL.revokeObjectURL(url);
+
+      renderGuidesEnabled = true;
+      canvas.renderAll();
+      showToast('Clean Vector SVG exported!');
+    }
+
+    function exportPNG() {
+      canvas.discardActiveObject();
+      renderGuidesEnabled = false;
+      canvas.renderAll();
+
+      // 300 DPI / 96 CSS DPI ≈ 3.125x multiplier
+      const dataURL = canvas.toDataURL({
+        format: 'png',
+        multiplier: 3.125,
+        quality: 1
+      });
+
+      const a = document.createElement('a');
+      a.href = dataURL;
+      a.download = `THALES_${docWidthMM}x${docHeightMM}mm_300DPI.png`;
+      a.click();
+
+      renderGuidesEnabled = true;
+      canvas.renderAll();
+      showToast('300 DPI PNG exported!');
+    }
+
+    // =========================================================================
+    // PRESETS & MODAL
+    // =========================================================================
+    function applyPresetFromSelect(key) {
+      if (key === 'custom') {
+        openNewDocModal();
+        return;
+      }
+      const p = PRESETS[key];
+      if (p) {
+        updateArtboardSize(p.w, p.h, false);
+        showToast(`Resized to ${p.name}`);
+      }
+    }
+
+    function openNewDocModal() {
+      document.getElementById('new-doc-modal').classList.remove('hidden');
+      document.getElementById('file-menu').classList.add('hidden');
+    }
+
+    function closeNewDocModal() {
+      document.getElementById('new-doc-modal').classList.add('hidden');
+    }
+
+    function applyCustomDoc() {
+      const w = parseFloat(document.getElementById('custom-w-mm').value) || 105;
+      const h = parseFloat(document.getElementById('custom-h-mm').value) || 60;
+      updateArtboardSize(w, h, true);
+      closeNewDocModal();
+      showToast(`Created ${w} × ${h} mm artboard`);
+    }
+
+    // File Dropdown toggle
+    document.getElementById('file-menu-btn').addEventListener('click', (e) => {
+      e.stopPropagation();
+      document.getElementById('file-menu').classList.toggle('hidden');
+    });
+    window.addEventListener('click', () => {
+      document.getElementById('file-menu').classList.add('hidden');
+    });
+
+    // =========================================================================
+    // KEYBOARD SHORTCUTS (Photoshop Muscle Memory)
+    // =========================================================================
+    window.addEventListener('keydown', (e) => {
+      const tag = document.activeElement.tagName.toLowerCase();
+      const isTyping = tag === 'input' || tag === 'textarea' || (canvas.getActiveObject() && canvas.getActiveObject().isEditing);
+
+      if (e.code === 'Space' && !isTyping) {
+        spacePressed = true;
+        viewport.style.cursor = 'grab';
+      }
+
+      if (isTyping) return;
+
+      const mod = e.metaKey || e.ctrlKey;
+
+      if (mod && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        e.shiftKey ? redo() : undo();
+        return;
+      }
+      if (mod && e.key.toLowerCase() === 'j') {
+        e.preventDefault();
+        duplicateSelected();
+        return;
+      }
+      if (mod && e.key === '0') {
+        e.preventDefault();
+        fitToScreen();
+        return;
+      }
+      if (e.key === 'Delete' || e.key === 'Backspace') {
+        deleteSelected();
+        return;
+      }
+      if (e.key.toLowerCase() === 'v') setTool('select');
+      if (e.key.toLowerCase() === 't') addText();
+      if (e.key.toLowerCase() === 'u') addRect(false);
+      if (e.key.toLowerCase() === 'o') addCircle();
+      if (e.key.toLowerCase() === 'l') addLine();
+      if (e.key.toLowerCase() === 'z') fitToScreen();
+    });
+
+    window.addEventListener('keyup', (e) => {
+      if (e.code === 'Space') {
+        spacePressed = false;
+        viewport.style.cursor = 'default';
+      }
+    });
+
+    // Canvas Event Listeners
+    canvas.on('selection:created', () => { syncProperties(); renderLayers(); });
+    canvas.on('selection:updated', () => { syncProperties(); renderLayers(); });
+    canvas.on('selection:cleared', () => { syncProperties(); renderLayers(); });
+    canvas.on('object:modified', () => { syncProperties(); renderLayers(); saveHistory(); });
+    canvas.on('object:moving', syncProperties);
+    canvas.on('object:scaling', syncProperties);
+    canvas.on('object:rotating', syncProperties);
+    window.addEventListener('resize', fitToScreen);
+
+    // =========================================================================
+    // INITIAL SAMPLE PRINT LAYOUT (Product Label 105×60 mm)
+    // =========================================================================
+    function loadSampleLabel() {
+      updateArtboardSize(105, 60, false);
+
+      // Left Dark Brand Band
+      const band = tagObject(new fabric.Rect({
+        left: 0, top: 0, width: mmToPx(34), height: mmToPx(60),
+        fill: '#0f172a', strokeWidth: 0
+      }), 'Brand Accent Band');
+
+      // Decorative Gold Line
+      const goldLine = tagObject(new fabric.Rect({
+        left: mmToPx(34), top: 0, width: mmToPx(1.5), height: mmToPx(60),
+        fill: '#d97706', strokeWidth: 0
+      }), 'Gold Divider');
+
+      // Brand Emblem Circle
+      const badge = tagObject(new fabric.Circle({
+        left: mmToPx(9), top: mmToPx(18), radius: mmToPx(8),
+        fill: '#d97706', strokeWidth: 0
+      }), 'Logo Emblem');
+
+      // Brand Monogram inside Emblem
+      const mono = tagObject(new fabric.IText('HC', {
+        left: mmToPx(12.2), top: mmToPx(22),
+        fontFamily: 'Playfair Display', fontSize: 18, fontWeight: '700', fill: '#0f172a'
+      }), 'Text: HC');
+
+      // Product Title
+      const title = tagObject(new fabric.IText('HARMONI CARE', {
+        left: mmToPx(41), top: mmToPx(12),
+        fontFamily: 'Inter', fontSize: 16, fontWeight: '700', fill: '#0f172a'
+      }), 'Text: Title');
+
+      // Subtitle
+      const subtitle = tagObject(new fabric.IText('BOTANICAL OIL ESSENCE', {
+        left: mmToPx(41), top: mmToPx(21),
+        fontFamily: 'Inter', fontSize: 8.5, fontWeight: '600', fill: '#d97706'
+      }), 'Text: Subtitle');
+
+      // Body copy
+      const desc = tagObject(new fabric.IText('Natural soothing blend crafted\nfor daily calm & skin hydration.', {
+        left: mmToPx(41), top: mmToPx(29),
+        fontFamily: 'Inter', fontSize: 8, fontWeight: '400', fill: '#475569', lineHeight: 1.4
+      }), 'Text: Description');
+
+      // Net Weight Badge
+      const netBg = tagObject(new fabric.Rect({
+        left: mmToPx(41), top: mmToPx(43), width: mmToPx(24), height: mmToPx(8),
+        rx: 4, ry: 4, fill: '#f1f5f9', stroke: '#cbd5e1', strokeWidth: 0.75
+      }), 'Badge: Net Weight');
+
+      const netText = tagObject(new fabric.IText('NETTO 60 ML', {
+        left: mmToPx(44), top: mmToPx(45.2),
+        fontFamily: 'JetBrains Mono', fontSize: 7.5, fontWeight: '500', fill: '#0f172a'
+      }), 'Text: Netto');
+
+      canvas.add(band, goldLine, badge, mono, title, subtitle, desc, netBg, netText);
+      canvas.renderAll();
+      renderLayers();
+      saveHistory();
+      fitToScreen();
+      lucide.createIcons();
+    }
+
+    window.onload = loadSampleLabel;
+  </script>
+</body>
+</html>

@@ -1,0 +1,23 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Inter", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", monospace;
+  --color-ps-bg: #1a1a1a;
+  --color-ps-canvas: #1e1e1e;
+  --color-ps-panel: #282828;
+  --color-ps-panelAlt: #232323;
+  --color-ps-border: #383838;
+  --color-ps-hover: #333333;
+  --color-ps-active: #3b82f6;
+  --color-ps-text: #e5e5e5;
+  --color-ps-muted: #9ca3af;
+}
+
+* { box-sizing: border-box; }
+body {
+  background-color: #1a1a1a;
+  color: #e5e5e5;
+  overflow: hidden;
+  font-family: "Inter", system-ui, sans-serif;
+}
