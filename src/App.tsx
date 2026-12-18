@@ -4,7 +4,7 @@ import {
   MousePointer2, Type, Square, RectangleHorizontal, Circle, Minus,
   Undo2, Redo2, Scan, Grid3X3, Eye, EyeOff, Lock, Unlock,
   Copy, Trash2, ArrowUp, ArrowDown, Group, Ungroup,
-  FolderUp, Save, FolderOpen, FilePlus2, CheckCircle2,
+  FolderUp, Save, FolderOpen, FilePlus2, CheckCircle2, Download,
   AlignStartVertical, AlignCenterVertical, AlignEndVertical,
   AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal
 } from 'lucide-react';
@@ -19,6 +19,13 @@ import {
 import { attachSmartSnapping, type SnapGuide } from './canvas/snapping';
 import { importAssetFile } from './importers/importFile';
 import { NewDocModal } from './components/NewDocModal';
+import { ExportModal } from './components/ExportModal';
+import {
+  exportCleanSvg,
+  exportHighResPng,
+  exportPrintPdf,
+  type PdfExportOptions,
+} from './exporters/exportPrint';
 import type { ThalesDocument, ToolType } from './types/document';
 
 type TaggedObject = fabric.Object & { id?: string; customName?: string };
@@ -49,6 +56,7 @@ export default function App() {
   const [activeId, setActiveId] = useState<string | null>(null);
   const [isDraggingFile, setIsDraggingFile] = useState(false);
   const [newModalOpen, setNewModalOpen] = useState(false);
+  const [exportModalOpen, setExportModalOpen] = useState(false);
   const [saveStatus, setSaveStatus] = useState<'saved' | 'saving'>('saved');
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
@@ -513,6 +521,7 @@ export default function App() {
       if (isTyping) return;
       const mod = e.metaKey || e.ctrlKey;
       if (mod && e.key.toLowerCase() === 's') { e.preventDefault(); handleSaveProject(); return; }
+      if (mod && e.key.toLowerCase() === 'e') { e.preventDefault(); setExportModalOpen(true); return; }
       if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
       if (mod && e.key.toLowerCase() === 'g') { e.preventDefault(); e.shiftKey ? ungroupSelected() : groupSelected(); return; }
       if (mod && e.key.toLowerCase() === 'j') { e.preventDefault(); duplicateSelected(); return; }
@@ -633,7 +642,10 @@ export default function App() {
 
         <div className="flex items-center gap-2">
           <button onClick={() => assetInputRef.current?.click()} className="flex items-center gap-1.5 rounded bg-purple-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-purple-500">
-            <FolderUp className="h-3.5 w-3.5" /> Import PSD/SVG/IMG
+            <FolderUp className="h-3.5 w-3.5" /> Import
+          </button>
+          <button onClick={() => setExportModalOpen(true)} title="Export Print-Ready (Cmd+E)" className="flex items-center gap-1.5 rounded bg-emerald-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-emerald-500">
+            <Download className="h-3.5 w-3.5" /> Export
           </button>
           <div className="flex items-center rounded border border-[#383838] bg-[#1e1e1e]">
             <button onClick={() => setZoom((z) => Math.max(0.1, z - 0.15))} className="px-1.5 py-0.5 text-[#9ca3af] hover:bg-[#333] hover:text-white">−</button>
@@ -908,6 +920,38 @@ export default function App() {
         initialHeightMM={docHeightMM}
         onClose={() => setNewModalOpen(false)}
         onCreate={handleCreateNewDoc}
+      />
+
+      <ExportModal
+        open={exportModalOpen}
+        docName={docName}
+        widthMM={docWidthMM}
+        heightMM={docHeightMM}
+        onClose={() => setExportModalOpen(false)}
+        onExportPdf={async (opts: PdfExportOptions) => {
+          const c = fabricRef.current;
+          if (!c) return;
+          await exportPrintPdf(c, docWidthMM, docHeightMM, docName, opts, (en) => {
+            renderGuidesRef.current = en;
+          });
+          showToast('PDF Print-Ready berhasil diunduh!');
+        }}
+        onExportSvg={() => {
+          const c = fabricRef.current;
+          if (!c) return;
+          exportCleanSvg(c, docWidthMM, docHeightMM, docName, (en) => {
+            renderGuidesRef.current = en;
+          });
+          showToast('Clean Vector SVG berhasil diunduh!');
+        }}
+        onExportPng={() => {
+          const c = fabricRef.current;
+          if (!c) return;
+          exportHighResPng(c, docWidthMM, docHeightMM, docName, (en) => {
+            renderGuidesRef.current = en;
+          });
+          showToast('PNG 300 DPI berhasil diunduh!');
+        }}
       />
 
       {toastMsg && (
