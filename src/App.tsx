@@ -24,6 +24,7 @@ import { ExportModal } from './components/ExportModal';
 import { TopMenuBar, type MenuGroupDef } from './components/TopMenuBar';
 import { DocumentTabs } from './components/DocumentTabs';
 import { RightPanel, type InspectorProps } from './components/RightPanel';
+import { PhotoshopRulers } from './components/PhotoshopRulers';
 import {
   exportCleanSvg,
   exportHighResPng,
@@ -76,6 +77,10 @@ export default function App() {
   const [showGrid, setShowGrid] = useState(false);
   const [showRulers, setShowRulers] = useState(true);
   const [canvasSelected, setCanvasSelected] = useState(false);
+  const [viewportSize, setViewportSize] = useState({ w: 800, h: 600 });
+  const [mousePos, setMousePos] = useState<{ x: number; y: number } | null>(null);
+  const [userGuides, setUserGuides] = useState<Array<{ id: string; orientation: 'h' | 'v'; posMM: number }>>([]);
+  const [draggingGuide, setDraggingGuide] = useState<{ orientation: 'h' | 'v'; posMM: number } | null>(null);
   const [availableFonts, setAvailableFonts] = useState<string[]>(GOOGLE_FONTS);
   const [addingFont, setAddingFont] = useState(false);
   const [customFontQuery, setCustomFontQuery] = useState('');
@@ -450,6 +455,26 @@ export default function App() {
           ctx.stroke();
         });
       }
+      if (userGuides.length > 0 || draggingGuide) {
+        ctx.strokeStyle = '#06b6d4';
+        ctx.lineWidth = 1;
+        ctx.setLineDash([]);
+        const allGuides = draggingGuide
+          ? [...userGuides, { id: 'preview', ...draggingGuide }]
+          : userGuides;
+        allGuides.forEach((g) => {
+          const posPx = mmToPx(g.posMM);
+          ctx.beginPath();
+          if (g.orientation === 'v') {
+            ctx.moveTo(posPx, 0);
+            ctx.lineTo(posPx, h);
+          } else {
+            ctx.moveTo(0, posPx);
+            ctx.lineTo(w, posPx);
+          }
+          ctx.stroke();
+        });
+      }
       if (canvasSelected) {
         ctx.strokeStyle = '#000000';
         ctx.lineWidth = 1.5;
@@ -464,7 +489,7 @@ export default function App() {
     c.on('after:render', onAfterRender);
     c.renderAll();
     return () => { c.off('after:render', onAfterRender); };
-  }, [canvasSelected, showBleed, showGrid]);
+  }, [canvasSelected, draggingGuide, showBleed, showGrid, userGuides]);
 
   const tagObj = useCallback((obj: fabric.Object, label: string): TaggedObject => {
     const t = obj as TaggedObject;
@@ -1065,8 +1090,57 @@ export default function App() {
       }
     };
     vp.addEventListener('wheel', onWheel, { passive: false });
-    return () => vp.removeEventListener('wheel', onWheel);
+    const ro = new ResizeObserver((entries) => {
+      const rect = entries[0]?.contentRect;
+      if (rect) setViewportSize({ w: Math.round(rect.width), h: Math.round(rect.height) });
+    });
+    ro.observe(vp);
+    return () => {
+      vp.removeEventListener('wheel', onWheel);
+      ro.disconnect();
+    };
   }, []);
+
+  const handleStartDragGuide = useCallback(
+    (orientation: 'h' | 'v', startClientX: number, startClientY: number) => {
+      const computeMM = (clientX: number, clientY: number) => {
+        const vp = viewportRef.current;
+        if (!vp) return 0;
+        const rect = vp.getBoundingClientRect();
+        const pxPerMM = mmToPx(1) * zoom;
+        if (orientation === 'v') {
+          const originX = rect.width / 2 + pan.x - (mmToPx(docWidthMM) * zoom) / 2;
+          return +((clientX - rect.left - originX) / pxPerMM).toFixed(1);
+        }
+        const originY = rect.height / 2 + pan.y - (mmToPx(docHeightMM) * zoom) / 2;
+        return +((clientY - rect.top - originY) / pxPerMM).toFixed(1);
+      };
+
+      let latestMM = computeMM(startClientX, startClientY);
+      setDraggingGuide({ orientation, posMM: latestMM });
+
+      const onMove = (ev: MouseEvent) => {
+        latestMM = computeMM(ev.clientX, ev.clientY);
+        setDraggingGuide({ orientation, posMM: latestMM });
+      };
+      const onUp = () => {
+        window.removeEventListener('mousemove', onMove);
+        window.removeEventListener('mouseup', onUp);
+        setDraggingGuide(null);
+        const limit = orientation === 'v' ? docWidthMM : docHeightMM;
+        if (latestMM >= 0 && latestMM <= limit) {
+          setUserGuides((prev) => [
+            ...prev,
+            { id: `g_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`, orientation, posMM: latestMM },
+          ]);
+          showToast(`Guide ${orientation === 'v' ? 'X' : 'Y'} = ${latestMM} mm ditambahkan`);
+        }
+      };
+      window.addEventListener('mousemove', onMove);
+      window.addEventListener('mouseup', onUp);
+    },
+    [docHeightMM, docWidthMM, pan.x, pan.y, showToast, zoom]
+  );
 
   const applyPreset = (key: string) => {
     if (key === 'custom') { setNewModalOpen(true); return; }
@@ -1369,12 +1443,12 @@ export default function App() {
         { label: 'Bleed & Safe Area', checked: showBleed, onClick: () => setShowBleed((v) => !v) },
         { label: '5mm Grid', checked: showGrid, onClick: () => setShowGrid((v) => !v) },
         { label: 'Rulers (mm)', shortcut: '⌘R', checked: showRulers, onClick: () => setShowRulers((v) => !v) },
+        { label: 'Clear Guides', onClick: () => { setUserGuides([]); showToast('Semua guide dihapus'); } },
       ],
     },
   ];
 
-  const rulerTicksX = Array.from({ length: Math.floor(docWidthMM / 10) + 1 }, (_, i) => i * 10);
-  const rulerTicksY = Array.from({ length: Math.floor(docHeightMM / 10) + 1 }, (_, i) => i * 10);
+
 
   return (
     <div className="flex h-screen w-screen flex-col bg-[#1a1a1a] text-xs text-[#e5e5e5] select-none">
@@ -1663,6 +1737,8 @@ export default function App() {
             }
           }}
           onMouseMove={(e) => {
+            const rect = e.currentTarget.getBoundingClientRect();
+            setMousePos({ x: e.clientX - rect.left, y: e.clientY - rect.top });
             if (!panningRef.current) return;
             setPan({ x: e.clientX - panStartRef.current.x, y: e.clientY - panStartRef.current.y });
           }}
@@ -1673,6 +1749,7 @@ export default function App() {
             }
           }}
           onMouseLeave={() => {
+            setMousePos(null);
             if (panningRef.current) {
               panningRef.current = false;
               setIsPanningUI(false);
@@ -1685,27 +1762,20 @@ export default function App() {
             cursor: activeCursor,
           }}
         >
+          {showRulers && (
+            <PhotoshopRulers
+              viewportWidth={viewportSize.w}
+              viewportHeight={viewportSize.h}
+              docWidthMM={docWidthMM}
+              docHeightMM={docHeightMM}
+              zoom={zoom}
+              pan={pan}
+              mousePos={mousePos}
+              onStartDragGuide={handleStartDragGuide}
+            />
+          )}
+
           <div className="relative" style={{ transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`, transformOrigin: 'center center' }}>
-            {showRulers && (
-              <>
-                <div className="absolute -top-5 left-0 flex h-4 w-full border-b border-[#525252] bg-[#232323]/90">
-                  {rulerTicksX.map((mm) => (
-                    <div key={mm} className="absolute bottom-0 flex flex-col items-start" style={{ left: `${mmToPx(mm)}px` }}>
-                      <span className="pl-0.5 font-mono text-[8px] leading-none text-[#9ca3af]">{mm}</span>
-                      <span className="h-1.5 w-px bg-[#737373]" />
-                    </div>
-                  ))}
-                </div>
-                <div className="absolute -left-5 top-0 flex h-full w-4 flex-col border-r border-[#525252] bg-[#232323]/90">
-                  {rulerTicksY.map((mm) => (
-                    <div key={mm} className="absolute right-0 flex items-center" style={{ top: `${mmToPx(mm)}px` }}>
-                      <span className="pr-0.5 font-mono text-[8px] leading-none text-[#9ca3af]">{mm}</span>
-                      <span className="h-px w-1.5 bg-[#737373]" />
-                    </div>
-                  ))}
-                </div>
-              </>
-            )}
             <div className="shadow-2xl">
               <canvas ref={canvasElRef} />
             </div>
