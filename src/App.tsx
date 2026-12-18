@@ -9,6 +9,7 @@ import {
   AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal
 } from 'lucide-react';
 import { mmToPx, pxToMM } from './core/units';
+import { GOOGLE_FONTS, loadGoogleFont } from './core/fonts';
 import { PRINT_PRESETS } from './core/presets';
 import {
   saveAutosave,
@@ -54,6 +55,9 @@ export default function App() {
   const [showBleed, setShowBleed] = useState(true);
   const [showGrid, setShowGrid] = useState(false);
   const [showRulers, setShowRulers] = useState(true);
+  const [availableFonts, setAvailableFonts] = useState<string[]>(GOOGLE_FONTS);
+  const [addingFont, setAddingFont] = useState(false);
+  const [customFontQuery, setCustomFontQuery] = useState('');
   const [activeTool, setActiveTool] = useState<ToolType>('select');
   const [fgColor, setFgColor] = useState('#1e293b');
   const [bgColor, setBgColor] = useState('#ffffff');
@@ -513,6 +517,22 @@ export default function App() {
               }
             : undefined
         );
+        const discovered = new Set<string>();
+        c.getObjects().forEach((o) => {
+          if (o.type === 'i-text' || o.type === 'text') {
+            const fam = (o as fabric.IText).fontFamily;
+            if (fam) discovered.add(fam);
+          }
+        });
+        if (discovered.size > 0) {
+          setAvailableFonts((prev) => {
+            const next = [...prev];
+            discovered.forEach((f) => {
+              if (!next.some((x) => x.toLowerCase() === f.toLowerCase())) next.unshift(f);
+            });
+            return next;
+          });
+        }
         refreshLayers();
         syncProps();
         saveHistory();
@@ -813,14 +833,34 @@ export default function App() {
     c.renderAll(); syncProps(); saveHistory();
   };
 
-  const applyTextStyle = (field: 'fontFamily' | 'fontWeight' | 'fontSize', val: string | number) => {
+  const applyTextStyle = async (field: 'fontFamily' | 'fontWeight' | 'fontSize', val: string | number) => {
     const c = fabricRef.current; const obj = c?.getActiveObject();
     if (!c || !obj || (obj.type !== 'i-text' && obj.type !== 'text')) return;
     const t = obj as fabric.IText;
-    if (field === 'fontFamily') t.set('fontFamily', String(val));
-    if (field === 'fontWeight') t.set('fontWeight', String(val));
-    if (field === 'fontSize') t.set('fontSize', Number(val) || 12);
+    if (field === 'fontFamily') {
+      const fam = String(val).trim();
+      if (!fam) return;
+      await loadGoogleFont(fam);
+      t.set('fontFamily', fam);
+      t.initDimensions();
+    }
+    if (field === 'fontWeight') { t.set('fontWeight', String(val)); t.initDimensions(); }
+    if (field === 'fontSize') { t.set('fontSize', Number(val) || 12); t.initDimensions(); }
     c.renderAll(); syncProps(); saveHistory();
+  };
+
+  const handleAddCustomGoogleFont = async () => {
+    const fam = customFontQuery.trim();
+    setAddingFont(false);
+    setCustomFontQuery('');
+    if (!fam) return;
+    showToast(`Memuat Google Font "${fam}"...`);
+    await loadGoogleFont(fam);
+    setAvailableFonts((prev) =>
+      prev.some((x) => x.toLowerCase() === fam.toLowerCase()) ? prev : [fam, ...prev]
+    );
+    await applyTextStyle('fontFamily', fam);
+    showToast(`Google Font "${fam}" siap dipakai`);
   };
 
   const commitRenameLayer = useCallback(
@@ -1031,17 +1071,48 @@ export default function App() {
 
         {props.isText && (
           <div className="flex items-center gap-1.5 border-l border-[#383838] pl-2.5">
-            <select value={props.fontFamily} onChange={(e) => applyTextStyle('fontFamily', e.target.value)} className="rounded border border-[#383838] bg-[#1e1e1e] px-1.5 py-0.5 text-white outline-none">
-              <option value="Inter">Inter</option>
-              <option value="Playfair Display">Playfair Display</option>
-              <option value="JetBrains Mono">JetBrains Mono</option>
-              <option value="Arial">Arial</option>
-              <option value="Georgia">Georgia</option>
-            </select>
-            <select value={props.fontWeight} onChange={(e) => applyTextStyle('fontWeight', e.target.value)} className="rounded border border-[#383838] bg-[#1e1e1e] px-1.5 py-0.5 text-white outline-none">
+            {addingFont ? (
+              <input
+                autoFocus
+                type="text"
+                placeholder="Nama Google Font..."
+                value={customFontQuery}
+                onChange={(e) => setCustomFontQuery(e.target.value)}
+                onBlur={() => { void handleAddCustomGoogleFont(); }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') { void handleAddCustomGoogleFont(); }
+                  if (e.key === 'Escape') { setAddingFont(false); setCustomFontQuery(''); }
+                }}
+                className="w-36 rounded border border-blue-500 bg-[#1e1e1e] px-1.5 py-0.5 text-white outline-none"
+              />
+            ) : (
+              <>
+                <select
+                  value={props.fontFamily}
+                  onChange={(e) => { void applyTextStyle('fontFamily', e.target.value); }}
+                  className="max-w-[140px] rounded border border-[#383838] bg-[#1e1e1e] px-1.5 py-0.5 text-white outline-none"
+                >
+                  {availableFonts.map((f) => (
+                    <option key={f} value={f}>{f}</option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={() => setAddingFont(true)}
+                  title="Muat Google Font lain (ketik nama font)"
+                  className="rounded border border-[#383838] bg-[#1e1e1e] px-1.5 py-0.5 font-mono text-[10px] text-blue-400 hover:bg-[#333]"
+                >
+                  +G
+                </button>
+              </>
+            )}
+            <select value={props.fontWeight} onChange={(e) => { void applyTextStyle('fontWeight', e.target.value); }} className="rounded border border-[#383838] bg-[#1e1e1e] px-1.5 py-0.5 text-white outline-none">
+              <option value="300">Light</option>
               <option value="400">Regular</option>
+              <option value="500">Medium</option>
               <option value="600">SemiBold</option>
               <option value="700">Bold</option>
+              <option value="800">ExtraBold</option>
             </select>
             <input
               type="number" min={6} max={240}

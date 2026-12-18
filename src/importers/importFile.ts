@@ -1,5 +1,6 @@
 import { fabric } from 'fabric';
 import type { Layer } from 'ag-psd';
+import { loadGoogleFont, parsePsdFontName } from '../core/fonts';
 
 type TagFn = (obj: fabric.Object, label: string) => fabric.Object;
 
@@ -14,6 +15,15 @@ function psdColorToHex(colorObj: unknown): string {
   const g = Math.max(0, Math.min(255, Math.round(c.g ?? c.green ?? 0)));
   const b = Math.max(0, Math.min(255, Math.round(c.b ?? c.blue ?? 0)));
   return '#' + [r, g, b].map((v) => v.toString(16).padStart(2, '0')).join('');
+}
+
+function mapJustification(j?: string): 'left' | 'center' | 'right' | 'justify' {
+  if (!j) return 'left';
+  const low = j.toLowerCase();
+  if (low.includes('center')) return 'center';
+  if (low.includes('right')) return 'right';
+  if (low.includes('justify')) return 'justify';
+  return 'left';
 }
 
 async function importPsdFile(
@@ -53,15 +63,20 @@ async function importPsdFile(
         : psdW > 1200 || psdH > 1200
           ? 300
           : 96;
-    const wMM = Math.max(10, Math.min(3000, Math.round((psdW / dpi) * 25.4)));
-    const hMM = Math.max(10, Math.min(3000, Math.round((psdH / dpi) * 25.4)));
+    const wMM = Math.max(10, Math.min(3000, +((psdW / dpi) * 25.4).toFixed(1)));
+    const hMM = Math.max(10, Math.min(3000, +((psdH / dpi) * 25.4).toFixed(1)));
     const cleanName = file.name.replace(/\.psd$/i, '');
     options.openAsNewDocument(wMM, hMM, cleanName);
   }
 
-  const uniformScale = Math.min(canvas.getWidth() / psdW, canvas.getHeight() / psdH, 1);
+  const scaleX = canvas.getWidth() / psdW;
+  const scaleY = canvas.getHeight() / psdH;
+  const uniformScale = Math.min(scaleX, scaleY);
+  const offsetX = (canvas.getWidth() - psdW * uniformScale) / 2;
+  const offsetY = (canvas.getHeight() - psdH * uniformScale) / 2;
 
   let importedCount = 0;
+  const createdTexts: fabric.IText[] = [];
 
   async function processLayers(layers: Layer[]): Promise<void> {
     for (const layer of layers) {
@@ -80,21 +95,64 @@ async function importPsdFile(
       const name = layer.name || 'PSD Layer';
 
       if (layer.text && layer.text.text) {
-        const rawText = String(layer.text.text).replace(/\r/g, '\n');
-        const style = layer.text.style;
-        const fontSize = Math.max(8, Math.round((style?.fontSize ?? 24) * uniformScale));
+        const style = layer.text.style ?? layer.text.styleRuns?.[0]?.style;
+        const para = layer.text.paragraphStyle ?? layer.text.paragraphStyleRuns?.[0]?.style;
+
+        let rawText = String(layer.text.text).replace(/\r\n?/g, '\n').replace(/\n+$/, '');
+        const styleCaps = style as { fontCaps?: number | string } | undefined;
+        if (styleCaps?.fontCaps === 2 || styleCaps?.fontCaps === 'all') {
+          rawText = rawText.toUpperCase();
+        }
+
+        // Compute true fontSize & rotation from PSD affine transform matrix [xx, xy, yx, yy, tx, ty]
+        const tr = layer.text.transform;
+        const xx = tr?.[0] ?? 1;
+        const xy = tr?.[1] ?? 0;
+        const yx = tr?.[2] ?? 0;
+        const yy = tr?.[3] ?? 1;
+        const matrixScaleY = Math.hypot(yx, yy) || 1;
+        const angleDeg = Math.round(((Math.atan2(xy, xx) * 180) / Math.PI) * 10) / 10;
+
+        const baseFontSize = style?.fontSize ?? 24;
+        const computedFontSize = Math.max(4, +(baseFontSize * matrixScaleY * uniformScale).toFixed(2));
+
+        const parsedFont = parsePsdFontName(style?.font?.name);
+        const fontWeight = style?.fauxBold ? '700' : parsedFont.weight;
+        const fontStyle: '' | 'italic' = style?.fauxItalic || parsedFont.italic ? 'italic' : '';
+
+        await loadGoogleFont(parsedFont.family);
+
         const fillColor = psdColorToHex(style?.fillColor);
+        const lineHeight =
+          style?.leading && baseFontSize > 0
+            ? Math.max(0.8, Math.min(3, +(style.leading / baseFontSize).toFixed(2)))
+            : 1.16;
+        const charSpacing = typeof style?.tracking === 'number' ? style.tracking : 0;
+        const textAlign = mapJustification(para?.justification);
+
+        const left = offsetX + (layer.left ?? 0) * uniformScale;
+        const top = offsetY + (layer.top ?? 0) * uniformScale;
+
         const itext = new fabric.IText(rawText, {
-          left: (layer.left ?? 0) * uniformScale,
-          top: (layer.top ?? 0) * uniformScale,
-          fontSize,
+          left,
+          top,
+          fontSize: computedFontSize,
           fill: fillColor,
-          fontFamily: 'Inter',
+          fontFamily: parsedFont.family,
+          fontWeight,
+          fontStyle,
+          underline: Boolean(style?.underline),
+          lineHeight,
+          charSpacing,
+          textAlign,
+          angle: Math.abs(angleDeg) > 0.2 ? angleDeg : 0,
           opacity,
           visible,
         });
+
         tagObj(itext, name);
         canvas.add(itext);
+        createdTexts.push(itext);
         importedCount++;
         continue;
       }
@@ -104,8 +162,8 @@ async function importPsdFile(
         await new Promise<void>((resolve) => {
           fabric.Image.fromURL(dataUrl, (img) => {
             img.set({
-              left: (layer.left ?? 0) * uniformScale,
-              top: (layer.top ?? 0) * uniformScale,
+              left: offsetX + (layer.left ?? 0) * uniformScale,
+              top: offsetY + (layer.top ?? 0) * uniformScale,
               scaleX: uniformScale,
               scaleY: uniformScale,
               opacity,
@@ -127,7 +185,12 @@ async function importPsdFile(
     const dataUrl = psd.canvas.toDataURL('image/png');
     await new Promise<void>((resolve) => {
       fabric.Image.fromURL(dataUrl, (img) => {
-        img.set({ left: 0, top: 0, scaleX: uniformScale, scaleY: uniformScale });
+        img.set({
+          left: offsetX,
+          top: offsetY,
+          scaleX: uniformScale,
+          scaleY: uniformScale,
+        });
         tagObj(img, file.name);
         canvas.add(img);
         importedCount++;
@@ -136,9 +199,12 @@ async function importPsdFile(
     });
   }
 
+  // Re-measure all imported text layers after Google Fonts finish loading
+  createdTexts.forEach((t) => t.initDimensions());
   canvas.renderAll();
+
   return importedCount > 0
-    ? `Berhasil membuka ${importedCount} layer dari PSD`
+    ? `Berhasil membuka ${importedCount} layer dari PSD (presisi + Google Fonts)`
     : 'Tidak ada layer yang bisa diimpor (coba simpan dengan Maximize Compatibility)';
 }
 
