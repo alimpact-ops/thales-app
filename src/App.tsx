@@ -23,6 +23,21 @@ import {
   applyPhotoshopTransformControls,
   attachPhotoshopShiftMove,
 } from './canvas/photoshopTransform';
+import {
+  attachClippingSync,
+  syncAllClipPaths,
+  toggleClippingMask,
+  type ClippableObject,
+} from './canvas/clipping';
+import {
+  applyLayerFx,
+  createDefaultFx,
+  hasActiveFx,
+  readLayerFx,
+  type LayerFxState,
+  type StyledObject,
+} from './canvas/layerStyles';
+import { LayerStyleModal } from './components/LayerStyleModal';
 import { importAssetFile } from './importers/importFile';
 import { NewDocModal } from './components/NewDocModal';
 import { ExportModal } from './components/ExportModal';
@@ -38,7 +53,7 @@ import {
 } from './exporters/exportPrint';
 import type { ThalesDocument, ToolType } from './types/document';
 
-type TaggedObject = fabric.Object & { id?: string; customName?: string };
+type TaggedObject = ClippableObject & StyledObject;
 
 interface WorkspaceTab {
   id: string;
@@ -103,6 +118,9 @@ export default function App() {
   const [isDraggingFile, setIsDraggingFile] = useState(false);
   const [newModalOpen, setNewModalOpen] = useState(false);
   const [exportModalOpen, setExportModalOpen] = useState(false);
+  const [fxModalOpen, setFxModalOpen] = useState(false);
+  const [fxDraft, setFxDraft] = useState<LayerFxState>(createDefaultFx);
+  const [fxTargetName, setFxTargetName] = useState('Layer');
   const [saveStatus, setSaveStatus] = useState<'saved' | 'saving'>('saved');
   const [isTracing, setIsTracing] = useState(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
@@ -188,7 +206,7 @@ export default function App() {
         safeMM: 5,
         backgroundColor: '#ffffff',
       },
-      canvasJson: c.toJSON(['customName', 'id']) as unknown as Record<string, unknown>,
+      canvasJson: c.toJSON(['customName', 'id', 'clippedToId', 'fxState']) as unknown as Record<string, unknown>,
     };
   }, []);
 
@@ -262,7 +280,7 @@ export default function App() {
   const saveHistory = useCallback(() => {
     const c = fabricRef.current;
     if (!c || restoringRef.current) return;
-    const json = JSON.stringify(c.toJSON(['customName', 'id']));
+    const json = JSON.stringify(c.toJSON(['customName', 'id', 'clippedToId', 'fxState']));
     historyRef.current = historyRef.current.slice(0, historyIdxRef.current + 1);
     historyRef.current.push(json);
     if (historyRef.current.length > 40) historyRef.current.shift();
@@ -305,11 +323,12 @@ export default function App() {
       c.setHeight(mmToPx(doc.artboard.heightMM));
       c.loadFromJSON(doc.canvasJson, () => {
         c.setBackgroundColor(doc.artboard.backgroundColor || '#ffffff', () => {
+          void syncAllClipPaths(c);
           c.renderAll();
           refreshLayers();
           syncProps();
           restoringRef.current = false;
-          historyRef.current = [JSON.stringify(c.toJSON(['customName', 'id']))];
+          historyRef.current = [JSON.stringify(c.toJSON(['customName', 'id', 'clippedToId', 'fxState']))];
           historyIdxRef.current = 0;
           setTimeout(fitToScreen, 20);
           if (toastLabel) showToast(toastLabel);
@@ -333,6 +352,7 @@ export default function App() {
     fabricRef.current = canvas;
 
     attachPhotoshopShiftMove(canvas);
+    attachClippingSync(canvas);
     attachSmartSnapping(canvas, (guides) => {
       snapGuidesRef.current = guides;
       canvas.renderAll();
@@ -926,6 +946,17 @@ export default function App() {
     [saveHistory, syncProps]
   );
 
+  const handleToggleClippingMask = useCallback(async () => {
+    const c = fabricRef.current;
+    if (!c) return;
+    const res = await toggleClippingMask(c);
+    if (res.status !== 'error') {
+      refreshLayers();
+      saveHistory();
+    }
+    showToast(res.message);
+  }, [refreshLayers, saveHistory, showToast]);
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const tag = document.activeElement?.tagName.toLowerCase();
@@ -970,6 +1001,11 @@ export default function App() {
       if (mod && key === 'c') { e.preventDefault(); copySelected(); return; }
       if (mod && key === 'v') { e.preventDefault(); pasteSelected(); return; }
       if (mod && key === 'z') { e.preventDefault(); if (e.shiftKey) { redo(); } else { undo(); } return; }
+      if (mod && e.altKey && key === 'g') {
+        e.preventDefault();
+        void handleToggleClippingMask();
+        return;
+      }
       if (mod && key === 'g') { e.preventDefault(); if (e.shiftKey) { ungroupSelected(); } else { groupSelected(); } return; }
       if (mod && key === 'j') { e.preventDefault(); duplicateSelected(); return; }
       if (mod && key === 'r') { e.preventDefault(); setShowRulers((v) => !v); return; }
@@ -1052,7 +1088,7 @@ export default function App() {
   }, [
     addCircle, addLine, addRect, addText, canvasSelected, copySelected, deleteSelected,
     duplicateSelected, fitToScreen, groupSelected, handleSaveProject,
-    pasteSelected, redo, refreshLayers, resetFgBgColors, saveHistory,
+    handleToggleClippingMask, pasteSelected, redo, refreshLayers, resetFgBgColors, saveHistory,
     selectAllObjects, showToast, swapFgBgColors, syncProps, undo, ungroupSelected
   ]);
 
@@ -1343,6 +1379,35 @@ export default function App() {
     [refreshLayers, saveHistory, showToast, syncProps, tagObj]
   );
 
+  const handleOpenLayerStyle = useCallback(() => {
+    const obj = fabricRef.current?.getActiveObject() as TaggedObject | null;
+    if (!obj || obj.type === 'activeSelection') {
+      showToast('Pilih 1 layer dulu untuk membuka Layer Style (fx).');
+      return;
+    }
+    setFxTargetName(obj.customName || obj.type || 'Layer');
+    setFxDraft(readLayerFx(obj));
+    setFxModalOpen(true);
+  }, [showToast]);
+
+  const handleUpdateLayerFx = useCallback(
+    (nextFx: LayerFxState) => {
+      setFxDraft(nextFx);
+      const c = fabricRef.current;
+      const obj = c?.getActiveObject();
+      if (!c || !obj) return;
+      applyLayerFx(obj, nextFx, c);
+      syncProps();
+      refreshLayers();
+    },
+    [refreshLayers, syncProps]
+  );
+
+  const handleCloseLayerStyle = useCallback(() => {
+    setFxModalOpen(false);
+    saveHistory();
+  }, [saveHistory]);
+
   const handleArrangeLayer = useCallback(
     (dir: 'front' | 'forward' | 'backward' | 'back') => {
       const c = fabricRef.current; const o = c?.getActiveObject();
@@ -1390,6 +1455,9 @@ export default function App() {
       items: [
         { label: 'Group Layers', shortcut: '⌘G', onClick: groupSelected },
         { label: 'Ungroup Layers', shortcut: '⇧⌘G', onClick: ungroupSelected },
+        { divider: true },
+        { label: 'Create / Release Clipping Mask', shortcut: '⌥⌘G', onClick: () => { void handleToggleClippingMask(); } },
+        { label: 'Layer Style (fx)...', onClick: handleOpenLayerStyle },
         { divider: true },
         {
           label: 'Bring to Front',
@@ -1816,6 +1884,8 @@ export default function App() {
             type: obj.type || 'object',
             visible: Boolean(obj.visible),
             locked: Boolean(obj.lockMovementX && obj.lockMovementY),
+            isClipped: Boolean(obj.clippedToId),
+            hasFx: hasActiveFx(obj),
           }))}
           activeId={activeId}
           availableFonts={availableFonts}
@@ -1836,6 +1906,8 @@ export default function App() {
           onDelete={deleteSelected}
           isTracing={isTracing}
           onVectorizeImage={(mode) => { void handleVectorizeSelected(mode); }}
+          onToggleClippingMask={() => { void handleToggleClippingMask(); }}
+          onOpenLayerStyle={handleOpenLayerStyle}
         />
       </div>
 
@@ -1878,6 +1950,14 @@ export default function App() {
           });
           showToast('PNG 300 DPI berhasil diunduh!');
         }}
+      />
+
+      <LayerStyleModal
+        open={fxModalOpen}
+        layerName={fxTargetName}
+        fx={fxDraft}
+        onChange={handleUpdateLayerFx}
+        onClose={handleCloseLayerStyle}
       />
 
       {toastMsg && (

@@ -5,7 +5,7 @@ import {
   Layers, FlipHorizontal2, FlipVertical2, Bold, Italic, Underline,
   AlignLeft, AlignCenter, AlignRight, AlignJustify, Plus, Ban,
   AlignStartVertical, AlignCenterVertical, AlignEndVertical,
-  AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, Sparkles, Loader2
+  AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, Sparkles, Loader2, CornerDownRight
 } from 'lucide-react';
 
 export interface InspectorProps {
@@ -41,6 +41,8 @@ export interface LayerItemView {
   type: string;
   visible: boolean;
   locked: boolean;
+  isClipped: boolean;
+  hasFx: boolean;
 }
 
 interface RightPanelProps {
@@ -71,6 +73,8 @@ interface RightPanelProps {
   onDelete: () => void;
   isTracing: boolean;
   onVectorizeImage: (mode: 'bw' | 'color') => void;
+  onToggleClippingMask: () => void;
+  onOpenLayerStyle: () => void;
 }
 
 const DEFAULT_SWATCHES = [
@@ -111,6 +115,8 @@ export function RightPanel({
   onDelete,
   isTracing,
   onVectorizeImage,
+  onToggleClippingMask,
+  onOpenLayerStyle,
 }: RightPanelProps) {
   const [activeTab, setActiveTab] = useState<'properties' | 'character' | 'swatches'>('properties');
   const [swatches, setSwatches] = useState<string[]>(DEFAULT_SWATCHES);
@@ -545,9 +551,9 @@ export function RightPanel({
               <div
                 key={layer.id}
                 onClick={() => onSelectLayer(layer.id)}
-                className={`flex cursor-pointer items-center gap-1.5 rounded px-2 py-1.5 text-[11px] transition ${
-                  isActive ? 'bg-blue-600 text-white' : 'hover:bg-[#333]'
-                }`}
+                className={`flex cursor-pointer items-center gap-1.5 rounded py-1.5 pr-2 text-[11px] transition ${
+                  layer.isClipped ? 'pl-4' : 'pl-2'
+                } ${isActive ? 'bg-blue-600 text-white' : 'hover:bg-[#333]'}`}
               >
                 <button
                   type="button"
@@ -559,6 +565,11 @@ export function RightPanel({
                 >
                   {layer.visible ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5 opacity-40" />}
                 </button>
+                {layer.isClipped && (
+                  <span title="Clipped to layer below (⌥⌘G)">
+                    <CornerDownRight className={`h-3 w-3 shrink-0 ${isActive ? 'text-cyan-200' : 'text-cyan-400'}`} />
+                  </span>
+                )}
                 {renderLayerIcon(layer.type)}
                 {renamingId === layer.id ? (
                   <input
@@ -593,6 +604,22 @@ export function RightPanel({
                     {layer.name}
                   </span>
                 )}
+                {layer.hasFx && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onSelectLayer(layer.id);
+                      onOpenLayerStyle();
+                    }}
+                    title="Edit Layer Style (fx)"
+                    className={`rounded px-1 font-serif text-[10px] font-bold italic ${
+                      isActive ? 'bg-white/20 text-white' : 'bg-blue-500/20 text-blue-400 hover:bg-blue-500/30'
+                    }`}
+                  >
+                    fx
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={(e) => {
@@ -616,7 +643,9 @@ export function RightPanel({
             <button type="button" onClick={() => onArrange('backward')} title="Send Backward (Cmd+[)" className="rounded p-1.5 text-[#9ca3af] hover:bg-[#333] hover:text-white"><ArrowDown className="h-3.5 w-3.5" /></button>
             <button type="button" onClick={() => onArrange('back')} title="Send to Back (Shift+Cmd+[)" className="rounded p-1.5 text-[#9ca3af] hover:bg-[#333] hover:text-white"><ArrowDownToLine className="h-3.5 w-3.5" /></button>
           </div>
-          <div className="flex gap-0.5">
+          <div className="flex items-center gap-0.5">
+            <button type="button" onClick={onOpenLayerStyle} title="Layer Style (fx): Drop Shadow, Outer Glow, Stroke, Color Overlay" className="rounded px-1.5 py-1 font-serif text-[11px] font-bold italic text-blue-400 hover:bg-[#333] hover:text-white">fx</button>
+            <button type="button" onClick={onToggleClippingMask} title="Create / Release Clipping Mask (⌥⌘G)" className="rounded p-1.5 text-cyan-400 hover:bg-[#333] hover:text-white"><CornerDownRight className="h-3.5 w-3.5" /></button>
             <button type="button" onClick={onGroup} title="Group Selected (Cmd+G)" className="rounded p-1.5 text-[#9ca3af] hover:bg-[#333] hover:text-white"><Group className="h-3.5 w-3.5" /></button>
             <button type="button" onClick={onDuplicate} title="Duplicate Layer (Cmd+J)" className="rounded p-1.5 text-[#9ca3af] hover:bg-[#333] hover:text-white"><Copy className="h-3.5 w-3.5" /></button>
             <button type="button" onClick={onDelete} title="Delete Layer" className="rounded p-1.5 text-[#9ca3af] hover:bg-red-500/20 hover:text-red-400"><Trash2 className="h-3.5 w-3.5" /></button>
