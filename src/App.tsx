@@ -75,6 +75,7 @@ export default function App() {
   const [showBleed, setShowBleed] = useState(true);
   const [showGrid, setShowGrid] = useState(false);
   const [showRulers, setShowRulers] = useState(true);
+  const [canvasSelected, setCanvasSelected] = useState(false);
   const [availableFonts, setAvailableFonts] = useState<string[]>(GOOGLE_FONTS);
   const [addingFont, setAddingFont] = useState(false);
   const [customFontQuery, setCustomFontQuery] = useState('');
@@ -449,12 +450,21 @@ export default function App() {
           ctx.stroke();
         });
       }
+      if (canvasSelected) {
+        ctx.strokeStyle = '#000000';
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([4, 4]);
+        ctx.strokeRect(1, 1, Math.max(0, w - 2), Math.max(0, h - 2));
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineDashOffset = 4;
+        ctx.strokeRect(1, 1, Math.max(0, w - 2), Math.max(0, h - 2));
+      }
       ctx.restore();
     };
     c.on('after:render', onAfterRender);
     c.renderAll();
     return () => { c.off('after:render', onAfterRender); };
-  }, [showBleed, showGrid]);
+  }, [canvasSelected, showBleed, showGrid]);
 
   const tagObj = useCallback((obj: fabric.Object, label: string): TaggedObject => {
     const t = obj as TaggedObject;
@@ -889,16 +899,25 @@ export default function App() {
       if (!c || !obj) return;
       const w = c.getWidth();
       const h = c.getHeight();
-      const ow = obj.getScaledWidth();
-      const oh = obj.getScaledHeight();
-      if (dir === 'left') obj.set('left', 0);
-      if (dir === 'centerH') obj.set('left', (w - ow) / 2);
-      if (dir === 'right') obj.set('left', w - ow);
-      if (dir === 'top') obj.set('top', 0);
-      if (dir === 'centerV') obj.set('top', (h - oh) / 2);
-      if (dir === 'bottom') obj.set('top', h - oh);
+
       obj.setCoords();
-      c.renderAll();
+      const rect = obj.getBoundingRect(true, true);
+      let dx = 0;
+      let dy = 0;
+
+      if (dir === 'left') dx = 0 - rect.left;
+      if (dir === 'centerH') dx = w / 2 - (rect.left + rect.width / 2);
+      if (dir === 'right') dx = w - (rect.left + rect.width);
+      if (dir === 'top') dy = 0 - rect.top;
+      if (dir === 'centerV') dy = h / 2 - (rect.top + rect.height / 2);
+      if (dir === 'bottom') dy = h - (rect.top + rect.height);
+
+      obj.set({
+        left: (obj.left ?? 0) + dx,
+        top: (obj.top ?? 0) + dy,
+      });
+      obj.setCoords();
+      c.requestRenderAll();
       syncProps();
       saveHistory();
     },
@@ -924,8 +943,28 @@ export default function App() {
 
       if (mod && key === 's') { e.preventDefault(); handleSaveProject(); return; }
       if (mod && key === 'e') { e.preventDefault(); setExportModalOpen(true); return; }
-      if (mod && key === 'a') { e.preventDefault(); selectAllObjects(); return; }
-      if (mod && key === 'd') { e.preventDefault(); fabricRef.current?.discardActiveObject(); fabricRef.current?.renderAll(); refreshLayers(); syncProps(); return; }
+      if (mod && key === 'a') {
+        e.preventDefault();
+        if (e.shiftKey) {
+          selectAllObjects();
+        } else {
+          setCanvasSelected(true);
+          showToast('Canvas terpilih (Cmd+A) — klik Align untuk meratakan layer aktif');
+        }
+        return;
+      }
+      if (mod && key === 'd') {
+        e.preventDefault();
+        if (canvasSelected) {
+          setCanvasSelected(false);
+        } else {
+          fabricRef.current?.discardActiveObject();
+          fabricRef.current?.renderAll();
+          refreshLayers();
+          syncProps();
+        }
+        return;
+      }
       if (mod && key === 'c') { e.preventDefault(); copySelected(); return; }
       if (mod && key === 'v') { e.preventDefault(); pasteSelected(); return; }
       if (mod && key === 'z') { e.preventDefault(); if (e.shiftKey) { redo(); } else { undo(); } return; }
@@ -1009,10 +1048,10 @@ export default function App() {
       window.removeEventListener('blur', onBlur);
     };
   }, [
-    addCircle, addLine, addRect, addText, copySelected, deleteSelected,
+    addCircle, addLine, addRect, addText, canvasSelected, copySelected, deleteSelected,
     duplicateSelected, fitToScreen, groupSelected, handleSaveProject,
     pasteSelected, redo, refreshLayers, resetFgBgColors, saveHistory,
-    selectAllObjects, swapFgBgColors, syncProps, undo, ungroupSelected
+    selectAllObjects, showToast, swapFgBgColors, syncProps, undo, ungroupSelected
   ]);
 
   useEffect(() => {
