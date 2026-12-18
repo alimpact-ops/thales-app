@@ -3,7 +3,7 @@ import { fabric } from 'fabric';
 import {
   MousePointer2, Hand, Search, Pipette, Type, Square, RectangleHorizontal,
   Circle, Minus, ImagePlus, ArrowLeftRight, Undo2, Redo2, Scan, Grid3X3,
-  Eye, EyeOff, Lock, Unlock, Copy, Trash2, ArrowUp, ArrowDown, Group, Ungroup,
+  Group, Ungroup,
   FolderUp, CheckCircle2, Download,
   AlignStartVertical, AlignCenterVertical, AlignEndVertical,
   AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal
@@ -23,6 +23,7 @@ import { NewDocModal } from './components/NewDocModal';
 import { ExportModal } from './components/ExportModal';
 import { TopMenuBar, type MenuGroupDef } from './components/TopMenuBar';
 import { DocumentTabs } from './components/DocumentTabs';
+import { RightPanel, type InspectorProps } from './components/RightPanel';
 import {
   exportCleanSvg,
   exportHighResPng,
@@ -87,21 +88,24 @@ export default function App() {
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [layers, setLayers] = useState<TaggedObject[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
-  const [renamingLayerId, setRenamingLayerId] = useState<string | null>(null);
-  const [renamingValue, setRenamingValue] = useState('');
+
   const [isDraggingFile, setIsDraggingFile] = useState(false);
   const [newModalOpen, setNewModalOpen] = useState(false);
   const [exportModalOpen, setExportModalOpen] = useState(false);
   const [saveStatus, setSaveStatus] = useState<'saved' | 'saving'>('saved');
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
-  const [props, setProps] = useState({
+  const [props, setProps] = useState<InspectorProps>({
     type: 'None',
     isText: false,
+    isRect: false,
+    hasFill: true,
     x: '0.0', y: '0.0', w: '0.0', h: '0.0',
-    angle: 0, opacity: 100,
+    angle: 0, rx: 0, opacity: 100,
+    blendMode: 'source-over',
     fill: '#1e293b', stroke: '#000000', strokeWidth: 0,
     fontFamily: 'Inter', fontWeight: '400', fontSize: 18,
+    fontStyle: '', underline: false, lineHeight: 1.16, charSpacing: 0, textAlign: 'left',
   });
 
   const activeToolRef = useRef<ToolType>(activeTool);
@@ -245,21 +249,31 @@ export default function App() {
     const isText = obj.type === 'i-text' || obj.type === 'text';
     const textObj = isText ? (obj as fabric.IText) : null;
 
+    const isRect = obj.type === 'rect';
     setProps({
       type: (obj.type || 'object').toUpperCase(),
       isText,
+      isRect,
+      hasFill: Boolean(obj.fill && obj.fill !== 'transparent'),
       x: pxToMM(obj.left ?? 0).toFixed(1),
       y: pxToMM(obj.top ?? 0).toFixed(1),
       w: pxToMM(obj.getScaledWidth()).toFixed(1),
       h: pxToMM(obj.getScaledHeight()).toFixed(1),
       angle: Math.round(obj.angle ?? 0),
+      rx: isRect ? Math.round((obj as fabric.Rect).rx ?? 0) : 0,
       opacity: Math.round((obj.opacity ?? 1) * 100),
+      blendMode: obj.globalCompositeOperation || 'source-over',
       fill,
       stroke,
       strokeWidth: obj.strokeWidth ?? 0,
       fontFamily: textObj?.fontFamily || 'Inter',
       fontWeight: String(textObj?.fontWeight || '400'),
       fontSize: Math.round(textObj?.fontSize || 18),
+      fontStyle: textObj?.fontStyle || '',
+      underline: Boolean(textObj?.underline),
+      lineHeight: +(textObj?.lineHeight ?? 1.16).toFixed(2),
+      charSpacing: Math.round(textObj?.charSpacing ?? 0),
+      textAlign: textObj?.textAlign || 'left',
     });
   }, []);
 
@@ -1049,18 +1063,43 @@ export default function App() {
     obj.setCoords(); c.renderAll(); syncProps(); saveHistory();
   };
 
-  const applyStyle = (field: 'fill' | 'stroke' | 'strokeWidth' | 'angle' | 'opacity', val: string | number) => {
+  const applyStyle = (
+    field: 'fill' | 'stroke' | 'strokeWidth' | 'angle' | 'opacity' | 'rx' | 'globalCompositeOperation',
+    val: string | number
+  ) => {
     const c = fabricRef.current; const obj = c?.getActiveObject();
     if (!c || !obj) return;
-    if (field === 'fill') { obj.set('fill', String(val)); setFgColor(String(val)); }
+    if (field === 'fill') {
+      const sVal = String(val);
+      obj.set('fill', sVal);
+      if (sVal.startsWith('#')) setFgColor(sVal);
+    }
     if (field === 'stroke') obj.set('stroke', String(val));
     if (field === 'strokeWidth') obj.set('strokeWidth', Number(val));
     if (field === 'angle') obj.set('angle', Number(val));
     if (field === 'opacity') obj.set('opacity', Number(val));
+    if (field === 'rx' && obj.type === 'rect') {
+      const r = Number(val) || 0;
+      (obj as fabric.Rect).set({ rx: r, ry: r });
+    }
+    if (field === 'globalCompositeOperation') {
+      obj.set('globalCompositeOperation', String(val));
+    }
     c.renderAll(); syncProps(); saveHistory();
   };
 
-  const applyTextStyle = async (field: 'fontFamily' | 'fontWeight' | 'fontSize', val: string | number) => {
+  const flipSelected = (axis: 'X' | 'Y') => {
+    const c = fabricRef.current; const obj = c?.getActiveObject();
+    if (!c || !obj) return;
+    if (axis === 'X') obj.set('flipX', !obj.flipX);
+    if (axis === 'Y') obj.set('flipY', !obj.flipY);
+    c.renderAll(); syncProps(); saveHistory();
+  };
+
+  const applyTextStyle = async (
+    field: 'fontFamily' | 'fontWeight' | 'fontSize' | 'fontStyle' | 'underline' | 'lineHeight' | 'charSpacing' | 'textAlign',
+    val: string | number | boolean
+  ) => {
     const c = fabricRef.current; const obj = c?.getActiveObject();
     if (!c || !obj || (obj.type !== 'i-text' && obj.type !== 'text')) return;
     const t = obj as fabric.IText;
@@ -1073,7 +1112,35 @@ export default function App() {
     }
     if (field === 'fontWeight') { t.set('fontWeight', String(val)); t.initDimensions(); }
     if (field === 'fontSize') { t.set('fontSize', Number(val) || 12); t.initDimensions(); }
+    if (field === 'fontStyle') { t.set('fontStyle', String(val) as '' | 'italic'); t.initDimensions(); }
+    if (field === 'underline') { t.set('underline', Boolean(val)); }
+    if (field === 'lineHeight') { t.set('lineHeight', Math.max(0.7, Number(val) || 1.16)); t.initDimensions(); }
+    if (field === 'charSpacing') { t.set('charSpacing', Number(val) || 0); t.initDimensions(); }
+    if (field === 'textAlign') { t.set('textAlign', String(val)); }
     c.renderAll(); syncProps(); saveHistory();
+  };
+
+  const toggleTextUppercase = () => {
+    const c = fabricRef.current; const obj = c?.getActiveObject();
+    if (!c || !obj || (obj.type !== 'i-text' && obj.type !== 'text')) return;
+    const t = obj as fabric.IText;
+    const txt = t.text ?? '';
+    const isAllUpper = txt === txt.toUpperCase() && txt !== txt.toLowerCase();
+    t.set('text', isAllUpper ? txt.toLowerCase() : txt.toUpperCase());
+    t.initDimensions();
+    c.renderAll(); syncProps(); saveHistory();
+  };
+
+  const loadAndApplyFontByName = async (fam: string) => {
+    const clean = fam.trim();
+    if (!clean) return;
+    showToast(`Memuat Google Font "${clean}"...`);
+    await loadGoogleFont(clean);
+    setAvailableFonts((prev) =>
+      prev.some((x) => x.toLowerCase() === clean.toLowerCase()) ? prev : [clean, ...prev]
+    );
+    await applyTextStyle('fontFamily', clean);
+    showToast(`Google Font "${clean}" siap dipakai`);
   };
 
   const handleAddCustomGoogleFont = async () => {
@@ -1091,7 +1158,7 @@ export default function App() {
   };
 
   const commitRenameLayer = useCallback(
-    (layerId: string | undefined, nextName: string) => {
+    (layerId: string, nextName: string) => {
       const trimmed = nextName.trim();
       const c = fabricRef.current;
       if (trimmed && layerId && c) {
@@ -1102,7 +1169,67 @@ export default function App() {
           saveHistory();
         }
       }
-      setRenamingLayerId(null);
+    },
+    [refreshLayers, saveHistory]
+  );
+
+  const handleSelectLayerById = useCallback(
+    (layerId: string) => {
+      const c = fabricRef.current; if (!c) return;
+      const target = (c.getObjects() as TaggedObject[]).find((o) => o.id === layerId);
+      if (!target || !target.visible || (target.lockMovementX && target.lockMovementY)) return;
+      c.setActiveObject(target);
+      c.renderAll();
+      syncProps();
+      refreshLayers();
+    },
+    [refreshLayers, syncProps]
+  );
+
+  const handleToggleLayerVisible = useCallback(
+    (layerId: string) => {
+      const c = fabricRef.current; if (!c) return;
+      const target = (c.getObjects() as TaggedObject[]).find((o) => o.id === layerId);
+      if (!target) return;
+      target.visible = !target.visible;
+      if (!target.visible && c.getActiveObject() === target) c.discardActiveObject();
+      c.renderAll();
+      refreshLayers();
+      saveHistory();
+    },
+    [refreshLayers, saveHistory]
+  );
+
+  const handleToggleLayerLock = useCallback(
+    (layerId: string) => {
+      const c = fabricRef.current; if (!c) return;
+      const target = (c.getObjects() as TaggedObject[]).find((o) => o.id === layerId);
+      if (!target) return;
+      const next = !(target.lockMovementX && target.lockMovementY);
+      target.set({
+        lockMovementX: next, lockMovementY: next,
+        lockScalingX: next, lockScalingY: next,
+        lockRotation: next, selectable: !next,
+      });
+      if (next && c.getActiveObject() === target) c.discardActiveObject();
+      c.renderAll();
+      refreshLayers();
+      saveHistory();
+    },
+    [refreshLayers, saveHistory]
+  );
+
+  const handleArrangeLayer = useCallback(
+    (dir: 'front' | 'forward' | 'backward' | 'back') => {
+      const c = fabricRef.current; const o = c?.getActiveObject();
+      if (!c || !o) return;
+      if (dir === 'front') c.bringToFront(o);
+      if (dir === 'forward') c.bringForward(o);
+      if (dir === 'backward') c.sendBackwards(o);
+      if (dir === 'back') c.sendToBack(o);
+      c.renderAll();
+      refreshLayers();
+      saveHistory();
     },
     [refreshLayers, saveHistory]
   );
@@ -1560,123 +1687,34 @@ export default function App() {
         </main>
         </div>
 
-        {/* Right Panel: Properties + Layers */}
-        <aside className="flex w-64 shrink-0 flex-col border-l border-[#383838] bg-[#282828]">
-          <section className="border-b border-[#383838]">
-            <div className="flex h-7 items-center justify-between border-b border-[#383838] bg-[#232323] px-3">
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-[#9ca3af]">Properties</span>
-              <span className="font-mono text-[10px] text-blue-400">{props.type}</span>
-            </div>
-            <div className="space-y-2 p-3">
-              <div className="grid grid-cols-2 gap-2">
-                {(['x', 'y', 'w', 'h'] as const).map((k) => (
-                  <label key={k} className="flex items-center rounded border border-[#383838] bg-[#1e1e1e] px-1.5 py-1">
-                    <span className="w-4 text-[10px] uppercase text-[#9ca3af]">{k}</span>
-                    <input
-                      type="number"
-                      step="0.5"
-                      value={props[k]}
-                      onChange={(e) => applyPropMM(k, e.target.value)}
-                      className="w-full bg-transparent text-right font-mono text-[11px] text-white outline-none"
-                    />
-                    <span className="ml-1 text-[9px] text-[#9ca3af]">mm</span>
-                  </label>
-                ))}
-              </div>
-              <div className="grid grid-cols-2 gap-2">
-                <label className="flex items-center rounded border border-[#383838] bg-[#1e1e1e] px-1.5 py-1">
-                  <span className="mr-1 text-[10px] text-[#9ca3af]">∠</span>
-                  <input
-                    type="number"
-                    step="1"
-                    value={props.angle}
-                    onChange={(e) => applyStyle('angle', parseFloat(e.target.value) || 0)}
-                    className="w-full bg-transparent text-right font-mono text-[11px] text-white outline-none"
-                  />
-                  <span className="ml-1 text-[9px] text-[#9ca3af]">°</span>
-                </label>
-                <div className="flex items-center gap-1.5">
-                  <input type="range" min={0} max={100} value={props.opacity} onChange={(e) => applyStyle('opacity', Number(e.target.value) / 100)} className="h-1 flex-1 accent-blue-500" />
-                  <span className="w-8 text-right font-mono text-[10px]">{props.opacity}%</span>
-                </div>
-              </div>
-            </div>
-          </section>
-
-          <section className="flex min-h-0 flex-1 flex-col">
-            <div className="flex h-7 items-center justify-between border-b border-[#383838] bg-[#232323] px-3">
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-[#9ca3af]">Layers</span>
-              <span className="font-mono text-[10px] text-[#9ca3af]">{layers.length}</span>
-            </div>
-            <div className="flex-1 space-y-0.5 overflow-y-auto p-1.5">
-              {layers.map((obj) => {
-                const isActive = obj.id === activeId;
-                const isLocked = Boolean(obj.lockMovementX && obj.lockMovementY);
-                return (
-                  <div
-                    key={obj.id}
-                    onClick={() => {
-                      const c = fabricRef.current;
-                      if (!c || isLocked || !obj.visible) return;
-                      c.setActiveObject(obj); c.renderAll();
-                      syncProps(); refreshLayers();
-                    }}
-                    className={`flex cursor-pointer items-center gap-1.5 rounded px-2 py-1.5 text-[11px] ${isActive ? 'bg-blue-600 text-white' : 'hover:bg-[#333]'}`}
-                  >
-                    <button onClick={(e) => { e.stopPropagation(); obj.visible = !obj.visible; fabricRef.current?.renderAll(); refreshLayers(); saveHistory(); }} className="opacity-75 hover:opacity-100">
-                      {obj.visible ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5 opacity-40" />}
-                    </button>
-                    {renamingLayerId === obj.id ? (
-                      <input
-                        autoFocus
-                        type="text"
-                        value={renamingValue}
-                        onClick={(e) => e.stopPropagation()}
-                        onChange={(e) => setRenamingValue(e.target.value)}
-                        onBlur={() => commitRenameLayer(obj.id, renamingValue)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') commitRenameLayer(obj.id, renamingValue);
-                          if (e.key === 'Escape') setRenamingLayerId(null);
-                        }}
-                        className="flex-1 rounded border border-blue-400 bg-[#1e1e1e] px-1 py-0.5 text-[11px] text-white outline-none"
-                      />
-                    ) : (
-                      <span
-                        onDoubleClick={(e) => {
-                          e.stopPropagation();
-                          setRenamingLayerId(obj.id ?? null);
-                          setRenamingValue(obj.customName || obj.type || 'Layer');
-                        }}
-                        title="Double-click untuk rename layer"
-                        className={`flex-1 truncate ${obj.visible ? '' : 'line-through opacity-50'}`}
-                      >
-                        {obj.customName || obj.type}
-                      </span>
-                    )}
-                    <button onClick={(e) => {
-                      e.stopPropagation();
-                      const next = !isLocked;
-                      obj.set({ lockMovementX: next, lockMovementY: next, lockScalingX: next, lockScalingY: next, lockRotation: next, selectable: !next });
-                      fabricRef.current?.renderAll(); refreshLayers(); saveHistory();
-                    }} className="opacity-50 hover:opacity-100">
-                      {isLocked ? <Lock className="h-3 w-3 text-amber-300" /> : <Unlock className="h-3 w-3" />}
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
-            <div className="flex h-8 items-center justify-between border-t border-[#383838] bg-[#232323] px-2">
-              <div className="flex gap-0.5">
-                <button onClick={() => { const c = fabricRef.current; const o = c?.getActiveObject(); if (c && o) { c.bringForward(o); c.renderAll(); refreshLayers(); saveHistory(); } }} title="Bring Forward (Cmd+])" className="rounded p-1.5 text-[#9ca3af] hover:bg-[#333] hover:text-white"><ArrowUp className="h-3.5 w-3.5" /></button>
-                <button onClick={() => { const c = fabricRef.current; const o = c?.getActiveObject(); if (c && o) { c.sendBackwards(o); c.renderAll(); refreshLayers(); saveHistory(); } }} title="Send Backward (Cmd+[)" className="rounded p-1.5 text-[#9ca3af] hover:bg-[#333] hover:text-white"><ArrowDown className="h-3.5 w-3.5" /></button>
-              </div>
-              <div className="flex gap-0.5">
-                <button onClick={duplicateSelected} title="Duplicate (Cmd+J)" className="rounded p-1.5 text-[#9ca3af] hover:bg-[#333] hover:text-white"><Copy className="h-3.5 w-3.5" /></button>
-                <button onClick={deleteSelected} title="Delete" className="rounded p-1.5 text-[#9ca3af] hover:bg-red-500/20 hover:text-red-400"><Trash2 className="h-3.5 w-3.5" /></button>
-              </div>
-            </div>
-          </section>
-        </aside>
+        {/* Right Panel: Photoshop Pro Dock (Properties / Character / Swatches + Layers) */}
+        <RightPanel
+          props={props}
+          layers={layers.map((obj) => ({
+            id: obj.id || '',
+            name: obj.customName || obj.type || 'Layer',
+            type: obj.type || 'object',
+            visible: Boolean(obj.visible),
+            locked: Boolean(obj.lockMovementX && obj.lockMovementY),
+          }))}
+          activeId={activeId}
+          availableFonts={availableFonts}
+          onApplyPropMM={applyPropMM}
+          onApplyStyle={applyStyle}
+          onApplyTextStyle={(f, v) => { void applyTextStyle(f, v); }}
+          onToggleUppercase={toggleTextUppercase}
+          onAddCustomFont={(name) => { void loadAndApplyFontByName(name); }}
+          onFlip={flipSelected}
+          onAlign={alignObject}
+          onSelectLayer={handleSelectLayerById}
+          onToggleLayerVisible={handleToggleLayerVisible}
+          onToggleLayerLock={handleToggleLayerLock}
+          onRenameLayer={commitRenameLayer}
+          onArrange={handleArrangeLayer}
+          onGroup={groupSelected}
+          onDuplicate={duplicateSelected}
+          onDelete={deleteSelected}
+        />
       </div>
 
       <NewDocModal
