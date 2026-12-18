@@ -3,12 +3,23 @@ import { fabric } from 'fabric';
 import {
   MousePointer2, Type, Square, RectangleHorizontal, Circle, Minus,
   Undo2, Redo2, Scan, Grid3X3, Eye, EyeOff, Lock, Unlock,
-  Copy, Trash2, ArrowUp, ArrowDown, Group, Ungroup
+  Copy, Trash2, ArrowUp, ArrowDown, Group, Ungroup,
+  FolderUp, Save, FolderOpen, FilePlus2, CheckCircle2,
+  AlignStartVertical, AlignCenterVertical, AlignEndVertical,
+  AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal
 } from 'lucide-react';
 import { mmToPx, pxToMM } from './core/units';
 import { PRINT_PRESETS } from './core/presets';
+import {
+  saveAutosave,
+  loadAutosave,
+  downloadThalesFile,
+  parseThalesFile,
+} from './core/storage';
 import { attachSmartSnapping, type SnapGuide } from './canvas/snapping';
-import type { ToolType } from './types/document';
+import { importAssetFile } from './importers/importFile';
+import { NewDocModal } from './components/NewDocModal';
+import type { ThalesDocument, ToolType } from './types/document';
 
 type TaggedObject = fabric.Object & { id?: string; customName?: string };
 
@@ -16,9 +27,16 @@ export default function App() {
   const canvasElRef = useRef<HTMLCanvasElement | null>(null);
   const fabricRef = useRef<fabric.Canvas | null>(null);
   const viewportRef = useRef<HTMLDivElement | null>(null);
+  const assetInputRef = useRef<HTMLInputElement | null>(null);
+  const projectInputRef = useRef<HTMLInputElement | null>(null);
   const snapGuidesRef = useRef<SnapGuide[]>([]);
+  const renderGuidesRef = useRef(true);
   const layerCounterRef = useRef(1);
+  const docIdRef = useRef(`doc_${Date.now()}`);
+  const autosaveTimerRef = useRef<number | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
 
+  const [docName, setDocName] = useState('Untitled Print');
   const [docWidthMM, setDocWidthMM] = useState(105);
   const [docHeightMM, setDocHeightMM] = useState(60);
   const [presetKey, setPresetKey] = useState('label_105x60');
@@ -29,11 +47,24 @@ export default function App() {
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [layers, setLayers] = useState<TaggedObject[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
+  const [isDraggingFile, setIsDraggingFile] = useState(false);
+  const [newModalOpen, setNewModalOpen] = useState(false);
+  const [saveStatus, setSaveStatus] = useState<'saved' | 'saving'>('saved');
+  const [toastMsg, setToastMsg] = useState<string | null>(null);
+
   const [props, setProps] = useState({
     type: 'None',
+    isText: false,
     x: '0.0', y: '0.0', w: '0.0', h: '0.0',
-    angle: 0, opacity: 100, fill: '#1e293b', stroke: '#000000', strokeWidth: 0,
+    angle: 0, opacity: 100,
+    fill: '#1e293b', stroke: '#000000', strokeWidth: 0,
+    fontFamily: 'Inter', fontWeight: '400', fontSize: 18,
   });
+
+  const docMetaRef = useRef({ name: docName, widthMM: docWidthMM, heightMM: docHeightMM });
+  useEffect(() => {
+    docMetaRef.current = { name: docName, widthMM: docWidthMM, heightMM: docHeightMM };
+  }, [docName, docWidthMM, docHeightMM]);
 
   const historyRef = useRef<string[]>([]);
   const historyIdxRef = useRef(-1);
@@ -41,6 +72,48 @@ export default function App() {
   const spaceRef = useRef(false);
   const panningRef = useRef(false);
   const panStartRef = useRef({ x: 0, y: 0 });
+
+  const showToast = useCallback((msg: string) => {
+    setToastMsg(msg);
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => setToastMsg(null), 2600);
+  }, []);
+
+  const buildDocumentSnapshot = useCallback((): ThalesDocument | null => {
+    const c = fabricRef.current;
+    if (!c) return null;
+    const { name, widthMM, heightMM } = docMetaRef.current;
+    return {
+      version: '1.0.0',
+      id: docIdRef.current,
+      name,
+      updatedAt: Date.now(),
+      artboard: {
+        widthMM,
+        heightMM,
+        bleedMM: 3,
+        safeMM: 5,
+        backgroundColor: '#ffffff',
+      },
+      canvasJson: c.toJSON(['customName', 'id']) as unknown as Record<string, unknown>,
+    };
+  }, []);
+
+  const scheduleAutosave = useCallback(() => {
+    if (restoringRef.current) return;
+    setSaveStatus('saving');
+    if (autosaveTimerRef.current) window.clearTimeout(autosaveTimerRef.current);
+    autosaveTimerRef.current = window.setTimeout(async () => {
+      const snap = buildDocumentSnapshot();
+      if (!snap) return;
+      try {
+        await saveAutosave(snap);
+        setSaveStatus('saved');
+      } catch {
+        setSaveStatus('saved');
+      }
+    }, 700);
+  }, [buildDocumentSnapshot]);
 
   const refreshLayers = useCallback(() => {
     const c = fabricRef.current;
@@ -55,13 +128,17 @@ export default function App() {
     if (!c) return;
     const obj = c.getActiveObject();
     if (!obj) {
-      setProps((p) => ({ ...p, type: 'None' }));
+      setProps((p) => ({ ...p, type: 'None', isText: false }));
       return;
     }
     const fill = typeof obj.fill === 'string' && obj.fill.startsWith('#') ? obj.fill : '#000000';
     const stroke = typeof obj.stroke === 'string' && obj.stroke.startsWith('#') ? obj.stroke : '#000000';
+    const isText = obj.type === 'i-text' || obj.type === 'text';
+    const textObj = isText ? (obj as fabric.IText) : null;
+
     setProps({
       type: (obj.type || 'object').toUpperCase(),
+      isText,
       x: pxToMM(obj.left ?? 0).toFixed(1),
       y: pxToMM(obj.top ?? 0).toFixed(1),
       w: pxToMM(obj.getScaledWidth()).toFixed(1),
@@ -71,6 +148,9 @@ export default function App() {
       fill,
       stroke,
       strokeWidth: obj.strokeWidth ?? 0,
+      fontFamily: textObj?.fontFamily || 'Inter',
+      fontWeight: String(textObj?.fontWeight || '400'),
+      fontSize: Math.round(textObj?.fontSize || 18),
     });
   }, []);
 
@@ -82,7 +162,8 @@ export default function App() {
     historyRef.current.push(json);
     if (historyRef.current.length > 40) historyRef.current.shift();
     historyIdxRef.current = historyRef.current.length - 1;
-  }, []);
+    scheduleAutosave();
+  }, [scheduleAutosave]);
 
   const fitToScreen = useCallback(() => {
     const vp = viewportRef.current;
@@ -95,6 +176,43 @@ export default function App() {
     setZoom(nextZoom);
     setPan({ x: 0, y: 0 });
   }, []);
+
+  const loadDocumentIntoCanvas = useCallback(
+    (doc: ThalesDocument, toastLabel?: string) => {
+      const c = fabricRef.current;
+      if (!c) return;
+      restoringRef.current = true;
+      docIdRef.current = doc.id;
+      setDocName(doc.name);
+      setDocWidthMM(doc.artboard.widthMM);
+      setDocHeightMM(doc.artboard.heightMM);
+      docMetaRef.current = {
+        name: doc.name,
+        widthMM: doc.artboard.widthMM,
+        heightMM: doc.artboard.heightMM,
+      };
+      const matched = PRINT_PRESETS.find(
+        (p) => p.widthMM === doc.artboard.widthMM && p.heightMM === doc.artboard.heightMM
+      );
+      setPresetKey(matched ? matched.key : 'custom');
+
+      c.setWidth(mmToPx(doc.artboard.widthMM));
+      c.setHeight(mmToPx(doc.artboard.heightMM));
+      c.loadFromJSON(doc.canvasJson, () => {
+        c.setBackgroundColor(doc.artboard.backgroundColor || '#ffffff', () => {
+          c.renderAll();
+          refreshLayers();
+          syncProps();
+          restoringRef.current = false;
+          historyRef.current = [JSON.stringify(c.toJSON(['customName', 'id']))];
+          historyIdxRef.current = 0;
+          setTimeout(fitToScreen, 20);
+          if (toastLabel) showToast(toastLabel);
+        });
+      });
+    },
+    [fitToScreen, refreshLayers, showToast, syncProps]
+  );
 
   useEffect(() => {
     if (!canvasElRef.current) return;
@@ -122,19 +240,32 @@ export default function App() {
     canvas.on('object:scaling', syncProps);
     canvas.on('object:rotating', syncProps);
 
-    saveHistory();
-    fitToScreen();
+    loadAutosave()
+      .then((saved) => {
+        if (saved && saved.canvasJson) {
+          loadDocumentIntoCanvas(saved, 'Sesi terakhir dipulihkan otomatis');
+        } else {
+          saveHistory();
+          fitToScreen();
+        }
+      })
+      .catch(() => {
+        saveHistory();
+        fitToScreen();
+      });
+
     window.addEventListener('resize', fitToScreen);
     return () => {
       window.removeEventListener('resize', fitToScreen);
       canvas.dispose();
     };
-  }, [fitToScreen, refreshLayers, saveHistory, syncProps]);
+  }, [fitToScreen, loadDocumentIntoCanvas, refreshLayers, saveHistory, syncProps]);
 
   useEffect(() => {
     const c = fabricRef.current;
     if (!c) return;
     const onAfterRender = () => {
+      if (!renderGuidesRef.current) return;
       const ctx = c.getContext();
       const w = c.getWidth();
       const h = c.getHeight();
@@ -177,12 +308,12 @@ export default function App() {
     return () => { c.off('after:render', onAfterRender); };
   }, [showBleed, showGrid]);
 
-  const tagObj = (obj: fabric.Object, label: string): TaggedObject => {
+  const tagObj = useCallback((obj: fabric.Object, label: string): TaggedObject => {
     const t = obj as TaggedObject;
     t.id = `obj_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     t.customName = `${label} ${layerCounterRef.current++}`;
     return t;
-  };
+  }, []);
 
   const addText = useCallback(() => {
     const c = fabricRef.current; if (!c) return;
@@ -192,7 +323,7 @@ export default function App() {
     }), 'Text');
     c.add(obj); c.setActiveObject(obj); c.renderAll();
     refreshLayers(); syncProps(); saveHistory(); setActiveTool('select');
-  }, [refreshLayers, saveHistory, syncProps]);
+  }, [refreshLayers, saveHistory, syncProps, tagObj]);
 
   const addRect = useCallback((rounded = false) => {
     const c = fabricRef.current; if (!c) return;
@@ -202,7 +333,7 @@ export default function App() {
     }), rounded ? 'Rounded Rect' : 'Rect');
     c.add(obj); c.setActiveObject(obj); c.renderAll();
     refreshLayers(); syncProps(); saveHistory(); setActiveTool('select');
-  }, [refreshLayers, saveHistory, syncProps]);
+  }, [refreshLayers, saveHistory, syncProps, tagObj]);
 
   const addCircle = useCallback(() => {
     const c = fabricRef.current; if (!c) return;
@@ -211,7 +342,7 @@ export default function App() {
     }), 'Circle');
     c.add(obj); c.setActiveObject(obj); c.renderAll();
     refreshLayers(); syncProps(); saveHistory(); setActiveTool('select');
-  }, [refreshLayers, saveHistory, syncProps]);
+  }, [refreshLayers, saveHistory, syncProps, tagObj]);
 
   const addLine = useCallback(() => {
     const c = fabricRef.current; if (!c) return;
@@ -220,7 +351,72 @@ export default function App() {
     }), 'Line');
     c.add(obj); c.setActiveObject(obj); c.renderAll();
     refreshLayers(); syncProps(); saveHistory(); setActiveTool('select');
-  }, [refreshLayers, saveHistory, syncProps]);
+  }, [refreshLayers, saveHistory, syncProps, tagObj]);
+
+  const handleIncomingFile = useCallback(
+    async (file: File) => {
+      const c = fabricRef.current;
+      if (!c) return;
+      const lower = file.name.toLowerCase();
+      if (lower.endsWith('.thales.json') || lower.endsWith('.json')) {
+        try {
+          const doc = await parseThalesFile(file);
+          loadDocumentIntoCanvas(doc, `Proyek "${doc.name}" dibuka`);
+          await saveAutosave(doc);
+        } catch (err) {
+          showToast(err instanceof Error ? err.message : 'Gagal membuka proyek');
+        }
+        return;
+      }
+
+      showToast(`Mengimpor ${file.name}...`);
+      try {
+        const msg = await importAssetFile(file, c, tagObj);
+        refreshLayers();
+        syncProps();
+        saveHistory();
+        showToast(msg);
+      } catch (err) {
+        console.error(err);
+        showToast('Gagal mengimpor file. Coba cek formatnya.');
+      }
+    },
+    [loadDocumentIntoCanvas, refreshLayers, saveHistory, showToast, syncProps, tagObj]
+  );
+
+  const handleSaveProject = useCallback(() => {
+    const snap = buildDocumentSnapshot();
+    if (!snap) return;
+    downloadThalesFile(snap);
+    showToast(`Tersimpan sebagai ${snap.name}.thales.json`);
+  }, [buildDocumentSnapshot, showToast]);
+
+  const handleCreateNewDoc = useCallback(
+    (name: string, widthMM: number, heightMM: number) => {
+      const c = fabricRef.current;
+      if (!c) return;
+      docIdRef.current = `doc_${Date.now()}`;
+      setDocName(name);
+      setDocWidthMM(widthMM);
+      setDocHeightMM(heightMM);
+      docMetaRef.current = { name, widthMM, heightMM };
+      const matched = PRINT_PRESETS.find((p) => p.widthMM === widthMM && p.heightMM === heightMM);
+      setPresetKey(matched ? matched.key : 'custom');
+
+      c.clear();
+      c.setWidth(mmToPx(widthMM));
+      c.setHeight(mmToPx(heightMM));
+      c.setBackgroundColor('#ffffff', () => {
+        c.renderAll();
+        refreshLayers();
+        syncProps();
+        saveHistory();
+        setTimeout(fitToScreen, 20);
+        showToast(`Dokumen baru ${widthMM}×${heightMM} mm siap`);
+      });
+    },
+    [fitToScreen, refreshLayers, saveHistory, showToast, syncProps]
+  );
 
   const undo = useCallback(() => {
     const c = fabricRef.current;
@@ -228,9 +424,9 @@ export default function App() {
     restoringRef.current = true;
     historyIdxRef.current -= 1;
     c.loadFromJSON(historyRef.current[historyIdxRef.current], () => {
-      c.renderAll(); refreshLayers(); syncProps(); restoringRef.current = false;
+      c.renderAll(); refreshLayers(); syncProps(); restoringRef.current = false; scheduleAutosave();
     });
-  }, [refreshLayers, syncProps]);
+  }, [refreshLayers, scheduleAutosave, syncProps]);
 
   const redo = useCallback(() => {
     const c = fabricRef.current;
@@ -238,9 +434,9 @@ export default function App() {
     restoringRef.current = true;
     historyIdxRef.current += 1;
     c.loadFromJSON(historyRef.current[historyIdxRef.current], () => {
-      c.renderAll(); refreshLayers(); syncProps(); restoringRef.current = false;
+      c.renderAll(); refreshLayers(); syncProps(); restoringRef.current = false; scheduleAutosave();
     });
-  }, [refreshLayers, syncProps]);
+  }, [refreshLayers, scheduleAutosave, syncProps]);
 
   const groupSelected = useCallback(() => {
     const c = fabricRef.current; if (!c) return;
@@ -250,7 +446,7 @@ export default function App() {
     tagObj(grp, 'Group');
     c.requestRenderAll();
     refreshLayers(); syncProps(); saveHistory();
-  }, [refreshLayers, saveHistory, syncProps]);
+  }, [refreshLayers, saveHistory, syncProps, tagObj]);
 
   const ungroupSelected = useCallback(() => {
     const c = fabricRef.current; if (!c) return;
@@ -270,7 +466,7 @@ export default function App() {
       c.add(cloned); c.setActiveObject(cloned); c.renderAll();
       refreshLayers(); saveHistory();
     });
-  }, [refreshLayers, saveHistory]);
+  }, [refreshLayers, saveHistory, tagObj]);
 
   const deleteSelected = useCallback(() => {
     const c = fabricRef.current; if (!c) return;
@@ -280,9 +476,33 @@ export default function App() {
     } else {
       c.remove(active);
     }
-    c.discardActiveObject().renderAll();
+    c.discardActiveObject();
+    c.renderAll();
     refreshLayers(); saveHistory();
   }, [refreshLayers, saveHistory]);
+
+  const alignObject = useCallback(
+    (dir: 'left' | 'centerH' | 'right' | 'top' | 'centerV' | 'bottom') => {
+      const c = fabricRef.current;
+      const obj = c?.getActiveObject();
+      if (!c || !obj) return;
+      const w = c.getWidth();
+      const h = c.getHeight();
+      const ow = obj.getScaledWidth();
+      const oh = obj.getScaledHeight();
+      if (dir === 'left') obj.set('left', 0);
+      if (dir === 'centerH') obj.set('left', (w - ow) / 2);
+      if (dir === 'right') obj.set('left', w - ow);
+      if (dir === 'top') obj.set('top', 0);
+      if (dir === 'centerV') obj.set('top', (h - oh) / 2);
+      if (dir === 'bottom') obj.set('top', h - oh);
+      obj.setCoords();
+      c.renderAll();
+      syncProps();
+      saveHistory();
+    },
+    [saveHistory, syncProps]
+  );
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -292,6 +512,7 @@ export default function App() {
       if (e.code === 'Space' && !isTyping) spaceRef.current = true;
       if (isTyping) return;
       const mod = e.metaKey || e.ctrlKey;
+      if (mod && e.key.toLowerCase() === 's') { e.preventDefault(); handleSaveProject(); return; }
       if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
       if (mod && e.key.toLowerCase() === 'g') { e.preventDefault(); e.shiftKey ? ungroupSelected() : groupSelected(); return; }
       if (mod && e.key.toLowerCase() === 'j') { e.preventDefault(); duplicateSelected(); return; }
@@ -307,18 +528,24 @@ export default function App() {
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
     return () => { window.removeEventListener('keydown', onKeyDown); window.removeEventListener('keyup', onKeyUp); };
-  }, [addCircle, addLine, addRect, addText, deleteSelected, duplicateSelected, fitToScreen, groupSelected, redo, undo, ungroupSelected]);
+  }, [addCircle, addLine, addRect, addText, deleteSelected, duplicateSelected, fitToScreen, groupSelected, handleSaveProject, redo, undo, ungroupSelected]);
 
   const applyPreset = (key: string) => {
+    if (key === 'custom') {
+      setNewModalOpen(true);
+      return;
+    }
     const p = PRINT_PRESETS.find((x) => x.key === key);
     const c = fabricRef.current;
     if (!p || !c) return;
     setPresetKey(key);
     setDocWidthMM(p.widthMM);
     setDocHeightMM(p.heightMM);
+    docMetaRef.current = { ...docMetaRef.current, widthMM: p.widthMM, heightMM: p.heightMM };
     c.setWidth(mmToPx(p.widthMM));
     c.setHeight(mmToPx(p.heightMM));
     c.renderAll();
+    scheduleAutosave();
     setTimeout(fitToScreen, 20);
   };
 
@@ -336,7 +563,21 @@ export default function App() {
   const applyStyle = (field: 'fill' | 'stroke' | 'strokeWidth' | 'angle' | 'opacity', val: string | number) => {
     const c = fabricRef.current; const obj = c?.getActiveObject();
     if (!c || !obj) return;
-    obj.set(field, val);
+    if (field === 'fill') obj.set('fill', String(val));
+    if (field === 'stroke') obj.set('stroke', String(val));
+    if (field === 'strokeWidth') obj.set('strokeWidth', Number(val));
+    if (field === 'angle') obj.set('angle', Number(val));
+    if (field === 'opacity') obj.set('opacity', Number(val));
+    c.renderAll(); syncProps(); saveHistory();
+  };
+
+  const applyTextStyle = (field: 'fontFamily' | 'fontWeight' | 'fontSize', val: string | number) => {
+    const c = fabricRef.current; const obj = c?.getActiveObject();
+    if (!c || !obj || (obj.type !== 'i-text' && obj.type !== 'text')) return;
+    const t = obj as fabric.IText;
+    if (field === 'fontFamily') t.set('fontFamily', String(val));
+    if (field === 'fontWeight') t.set('fontWeight', String(val));
+    if (field === 'fontSize') t.set('fontSize', Number(val) || 12);
     c.renderAll(); syncProps(); saveHistory();
   };
 
@@ -347,19 +588,31 @@ export default function App() {
     <div className="flex h-screen w-screen flex-col bg-[#1a1a1a] text-xs text-[#e5e5e5] select-none">
       {/* Top Bar */}
       <header className="flex h-9 shrink-0 items-center justify-between border-b border-[#383838] bg-[#282828] px-3">
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2">
           <div className="flex items-center gap-1.5 border-r border-[#383838] pr-2.5 text-sm font-semibold text-white">
             <span className="flex h-5 w-5 items-center justify-center rounded bg-blue-600 text-[11px] font-bold">Th</span>
             <span>THALES</span>
           </div>
+
+          <button onClick={() => setNewModalOpen(true)} title="New Document" className="flex items-center gap-1 rounded border border-[#383838] bg-[#1e1e1e] px-2 py-1 text-[11px] hover:bg-[#333]">
+            <FilePlus2 className="h-3.5 w-3.5 text-blue-400" /> New
+          </button>
+          <button onClick={() => projectInputRef.current?.click()} title="Open .thales.json" className="flex items-center gap-1 rounded border border-[#383838] bg-[#1e1e1e] px-2 py-1 text-[11px] hover:bg-[#333]">
+            <FolderOpen className="h-3.5 w-3.5 text-amber-400" /> Open
+          </button>
+          <button onClick={handleSaveProject} title="Save .thales.json (Cmd+S)" className="flex items-center gap-1 rounded border border-[#383838] bg-[#1e1e1e] px-2 py-1 text-[11px] hover:bg-[#333]">
+            <Save className="h-3.5 w-3.5 text-emerald-400" /> Save
+          </button>
+
           <select
             value={presetKey}
             onChange={(e) => applyPreset(e.target.value)}
-            className="rounded border border-[#383838] bg-[#1e1e1e] px-2 py-0.5 text-[11px] text-white outline-none focus:border-blue-500"
+            className="ml-1 rounded border border-[#383838] bg-[#1e1e1e] px-2 py-1 text-[11px] text-white outline-none focus:border-blue-500"
           >
             {PRINT_PRESETS.map((p) => (
               <option key={p.key} value={p.key}>{p.name}</option>
             ))}
+            <option value="custom">Custom Size...</option>
           </select>
         </div>
 
@@ -371,7 +624,7 @@ export default function App() {
           <button onClick={ungroupSelected} title="Ungroup (Cmd+Shift+G)" className="rounded p-1.5 text-[#9ca3af] hover:bg-[#333] hover:text-white"><Ungroup className="h-3.5 w-3.5" /></button>
           <div className="mx-1 h-4 w-px bg-[#383838]" />
           <button onClick={() => setShowBleed((v) => !v)} className={`flex items-center gap-1 rounded border px-2 py-1 text-[11px] ${showBleed ? 'border-blue-500/40 bg-blue-600/20 text-blue-400' : 'border-[#383838] bg-[#1e1e1e] text-[#9ca3af]'}`}>
-            <Scan className="h-3 w-3" /> Bleed & Safe
+            <Scan className="h-3 w-3" /> Bleed
           </button>
           <button onClick={() => setShowGrid((v) => !v)} className={`flex items-center gap-1 rounded border px-2 py-1 text-[11px] ${showGrid ? 'border-blue-500/40 bg-blue-600/20 text-blue-400' : 'border-[#383838] bg-[#1e1e1e] text-[#9ca3af]'}`}>
             <Grid3X3 className="h-3 w-3" /> Grid
@@ -379,7 +632,9 @@ export default function App() {
         </div>
 
         <div className="flex items-center gap-2">
-          <span className="font-mono text-[10px] text-[#9ca3af]">{docWidthMM} × {docHeightMM} mm</span>
+          <button onClick={() => assetInputRef.current?.click()} className="flex items-center gap-1.5 rounded bg-purple-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-purple-500">
+            <FolderUp className="h-3.5 w-3.5" /> Import PSD/SVG/IMG
+          </button>
           <div className="flex items-center rounded border border-[#383838] bg-[#1e1e1e]">
             <button onClick={() => setZoom((z) => Math.max(0.1, z - 0.15))} className="px-1.5 py-0.5 text-[#9ca3af] hover:bg-[#333] hover:text-white">−</button>
             <span className="min-w-[44px] text-center font-mono text-[11px]">{Math.round(zoom * 100)}%</span>
@@ -388,6 +643,96 @@ export default function App() {
           <button onClick={fitToScreen} className="rounded border border-[#383838] bg-[#1e1e1e] px-2 py-1 text-[11px] hover:bg-[#333]">Fit</button>
         </div>
       </header>
+
+      {/* Contextual Options Bar */}
+      <div className="flex h-8 shrink-0 items-center gap-3 overflow-x-auto border-b border-[#383838] bg-[#232323] px-3 text-[11px]">
+        <span className="font-medium text-white">{docName}</span>
+        <span className="text-[#383838]">|</span>
+
+        <div className="flex items-center gap-2">
+          <label className="flex items-center gap-1 text-[#9ca3af]">
+            Fill
+            <input type="color" value={props.fill} onChange={(e) => applyStyle('fill', e.target.value)} className="h-5 w-5 cursor-pointer rounded border border-[#4a4a4a]" />
+          </label>
+          <label className="flex items-center gap-1 text-[#9ca3af]">
+            Stroke
+            <input type="color" value={props.stroke} onChange={(e) => applyStyle('stroke', e.target.value)} className="h-5 w-5 cursor-pointer rounded border border-[#4a4a4a]" />
+          </label>
+          <label className="flex items-center gap-1 text-[#9ca3af]">
+            <input
+              type="number" min={0} max={50} step="0.5"
+              value={props.strokeWidth}
+              onChange={(e) => applyStyle('strokeWidth', parseFloat(e.target.value) || 0)}
+              className="w-12 rounded border border-[#383838] bg-[#1e1e1e] px-1 py-0.5 font-mono text-white outline-none focus:border-blue-500"
+            />
+            <span>px</span>
+          </label>
+        </div>
+
+        {props.isText && (
+          <div className="flex items-center gap-1.5 border-l border-[#383838] pl-2.5">
+            <select value={props.fontFamily} onChange={(e) => applyTextStyle('fontFamily', e.target.value)} className="rounded border border-[#383838] bg-[#1e1e1e] px-1.5 py-0.5 text-white outline-none">
+              <option value="Inter">Inter</option>
+              <option value="Playfair Display">Playfair Display</option>
+              <option value="JetBrains Mono">JetBrains Mono</option>
+              <option value="Arial">Arial</option>
+              <option value="Georgia">Georgia</option>
+            </select>
+            <select value={props.fontWeight} onChange={(e) => applyTextStyle('fontWeight', e.target.value)} className="rounded border border-[#383838] bg-[#1e1e1e] px-1.5 py-0.5 text-white outline-none">
+              <option value="400">Regular</option>
+              <option value="600">SemiBold</option>
+              <option value="700">Bold</option>
+            </select>
+            <input
+              type="number" min={6} max={240}
+              value={props.fontSize}
+              onChange={(e) => applyTextStyle('fontSize', parseFloat(e.target.value) || 12)}
+              className="w-12 rounded border border-[#383838] bg-[#1e1e1e] px-1 py-0.5 font-mono text-white outline-none"
+            />
+          </div>
+        )}
+
+        <div className="flex items-center gap-0.5 border-l border-[#383838] pl-2.5">
+          <button onClick={() => alignObject('left')} title="Align Left" className="rounded p-1 text-[#9ca3af] hover:bg-[#333] hover:text-white"><AlignStartVertical className="h-3.5 w-3.5" /></button>
+          <button onClick={() => alignObject('centerH')} title="Center Horizontal" className="rounded p-1 text-[#9ca3af] hover:bg-[#333] hover:text-white"><AlignCenterVertical className="h-3.5 w-3.5" /></button>
+          <button onClick={() => alignObject('right')} title="Align Right" className="rounded p-1 text-[#9ca3af] hover:bg-[#333] hover:text-white"><AlignEndVertical className="h-3.5 w-3.5" /></button>
+          <button onClick={() => alignObject('top')} title="Align Top" className="rounded p-1 text-[#9ca3af] hover:bg-[#333] hover:text-white"><AlignStartHorizontal className="h-3.5 w-3.5" /></button>
+          <button onClick={() => alignObject('centerV')} title="Middle Vertical" className="rounded p-1 text-[#9ca3af] hover:bg-[#333] hover:text-white"><AlignCenterHorizontal className="h-3.5 w-3.5" /></button>
+          <button onClick={() => alignObject('bottom')} title="Align Bottom" className="rounded p-1 text-[#9ca3af] hover:bg-[#333] hover:text-white"><AlignEndHorizontal className="h-3.5 w-3.5" /></button>
+        </div>
+
+        <div className="ml-auto flex items-center gap-2 font-mono text-[10px] text-[#9ca3af]">
+          <span>{docWidthMM} × {docHeightMM} mm</span>
+          <span className="flex items-center gap-1 text-emerald-400">
+            <CheckCircle2 className="h-3 w-3" />
+            {saveStatus === 'saving' ? 'Saving...' : 'Auto-Saved'}
+          </span>
+        </div>
+      </div>
+
+      {/* Hidden File Inputs */}
+      <input
+        ref={assetInputRef}
+        type="file"
+        accept=".psd,.svg,.png,.jpg,.jpeg,.webp"
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) handleIncomingFile(f);
+          e.target.value = '';
+        }}
+      />
+      <input
+        ref={projectInputRef}
+        type="file"
+        accept=".thales.json,.json"
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) handleIncomingFile(f);
+          e.target.value = '';
+        }}
+      />
 
       {/* Main Workspace */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
@@ -403,9 +748,17 @@ export default function App() {
           <div className="mt-auto text-center font-mono text-[9px] text-[#6b7280]">Space<br />Pan</div>
         </aside>
 
-        {/* Center Viewport with Rulers */}
+        {/* Center Viewport with Rulers & Drag-Drop */}
         <main
           ref={viewportRef}
+          onDragOver={(e) => { e.preventDefault(); setIsDraggingFile(true); }}
+          onDragLeave={() => setIsDraggingFile(false)}
+          onDrop={(e) => {
+            e.preventDefault();
+            setIsDraggingFile(false);
+            const f = e.dataTransfer.files?.[0];
+            if (f) handleIncomingFile(f);
+          }}
           onMouseDown={(e) => {
             if (!spaceRef.current) return;
             panningRef.current = true;
@@ -420,20 +773,18 @@ export default function App() {
           style={{ backgroundImage: 'radial-gradient(#2a2a2a 1px, transparent 1px)', backgroundSize: '20px 20px' }}
         >
           <div className="relative" style={{ transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`, transformOrigin: 'center center' }}>
-            {/* Top Ruler (mm) */}
             <div className="absolute -top-5 left-0 flex h-4 w-full border-b border-[#525252] bg-[#232323]/90">
               {rulerTicksX.map((mm) => (
                 <div key={mm} className="absolute bottom-0 flex flex-col items-start" style={{ left: `${mmToPx(mm)}px` }}>
-                  <span className="font-mono text-[8px] leading-none text-[#9ca3af] pl-0.5">{mm}</span>
+                  <span className="pl-0.5 font-mono text-[8px] leading-none text-[#9ca3af]">{mm}</span>
                   <span className="h-1.5 w-px bg-[#737373]" />
                 </div>
               ))}
             </div>
-            {/* Left Ruler (mm) */}
             <div className="absolute -left-5 top-0 flex h-full w-4 flex-col border-r border-[#525252] bg-[#232323]/90">
               {rulerTicksY.map((mm) => (
                 <div key={mm} className="absolute right-0 flex items-center" style={{ top: `${mmToPx(mm)}px` }}>
-                  <span className="font-mono text-[8px] leading-none text-[#9ca3af] pr-0.5">{mm}</span>
+                  <span className="pr-0.5 font-mono text-[8px] leading-none text-[#9ca3af]">{mm}</span>
                   <span className="h-px w-1.5 bg-[#737373]" />
                 </div>
               ))}
@@ -442,8 +793,18 @@ export default function App() {
               <canvas ref={canvasElRef} />
             </div>
           </div>
+
+          {isDraggingFile && (
+            <div className="pointer-events-none absolute inset-0 z-40 flex items-center justify-center border-2 border-dashed border-blue-500 bg-blue-600/20 backdrop-blur-[2px]">
+              <div className="rounded-lg border border-blue-500 bg-[#282828] px-5 py-3 text-center shadow-2xl">
+                <p className="text-sm font-semibold text-white">Drop .PSD / .SVG / IMG / .thales.json</p>
+                <p className="text-[11px] text-[#9ca3af]">Langsung masuk sebagai layer atau membuka proyek</p>
+              </div>
+            </div>
+          )}
+
           <div className="pointer-events-none absolute bottom-2 left-3 rounded bg-black/50 px-2 py-0.5 font-mono text-[10px] text-[#9ca3af]">
-            V Move · T Text · U Rect · O Circle · L Line · Cmd+G Group · Cmd+J Duplicate · Cmd+0 Fit
+            V Move · T Text · U Rect · O Circle · L Line · Cmd+G Group · Cmd+S Save · Cmd+0 Fit
           </div>
         </main>
 
@@ -470,15 +831,22 @@ export default function App() {
                   </label>
                 ))}
               </div>
-              <div className="flex items-center gap-2">
-                <span className="w-9 text-[10px] text-[#9ca3af]">Fill</span>
-                <input type="color" value={props.fill} onChange={(e) => applyStyle('fill', e.target.value)} className="h-6 w-6 cursor-pointer rounded border border-[#4a4a4a]" />
-                <input type="text" value={props.fill} onChange={(e) => applyStyle('fill', e.target.value)} className="flex-1 rounded border border-[#383838] bg-[#1e1e1e] px-1.5 py-1 font-mono text-[11px] uppercase text-white outline-none" />
-              </div>
-              <div className="flex items-center gap-2">
-                <span className="w-9 text-[10px] text-[#9ca3af]">Opacity</span>
-                <input type="range" min={0} max={100} value={props.opacity} onChange={(e) => applyStyle('opacity', Number(e.target.value) / 100)} className="h-1 flex-1 accent-blue-500" />
-                <span className="w-8 text-right font-mono text-[10px]">{props.opacity}%</span>
+              <div className="grid grid-cols-2 gap-2">
+                <label className="flex items-center rounded border border-[#383838] bg-[#1e1e1e] px-1.5 py-1">
+                  <span className="mr-1 text-[10px] text-[#9ca3af]">∠</span>
+                  <input
+                    type="number"
+                    step="1"
+                    value={props.angle}
+                    onChange={(e) => applyStyle('angle', parseFloat(e.target.value) || 0)}
+                    className="w-full bg-transparent text-right font-mono text-[11px] text-white outline-none"
+                  />
+                  <span className="ml-1 text-[9px] text-[#9ca3af]">°</span>
+                </label>
+                <div className="flex items-center gap-1.5">
+                  <input type="range" min={0} max={100} value={props.opacity} onChange={(e) => applyStyle('opacity', Number(e.target.value) / 100)} className="h-1 flex-1 accent-blue-500" />
+                  <span className="w-8 text-right font-mono text-[10px]">{props.opacity}%</span>
+                </div>
               </div>
             </div>
           </section>
@@ -498,12 +866,12 @@ export default function App() {
                     onClick={() => {
                       const c = fabricRef.current;
                       if (!c || isLocked || !obj.visible) return;
-                      c.setActiveObject(obj).renderAll();
+                      c.setActiveObject(obj); c.renderAll();
                       syncProps(); refreshLayers();
                     }}
                     className={`flex cursor-pointer items-center gap-1.5 rounded px-2 py-1.5 text-[11px] ${isActive ? 'bg-blue-600 text-white' : 'hover:bg-[#333]'}`}
                   >
-                    <button onClick={(e) => { e.stopPropagation(); obj.visible = !obj.visible; fabricRef.current?.renderAll(); refreshLayers(); }} className="opacity-75 hover:opacity-100">
+                    <button onClick={(e) => { e.stopPropagation(); obj.visible = !obj.visible; fabricRef.current?.renderAll(); refreshLayers(); saveHistory(); }} className="opacity-75 hover:opacity-100">
                       {obj.visible ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5 opacity-40" />}
                     </button>
                     <span className={`flex-1 truncate ${obj.visible ? '' : 'line-through opacity-50'}`}>{obj.customName || obj.type}</span>
@@ -511,7 +879,7 @@ export default function App() {
                       e.stopPropagation();
                       const next = !isLocked;
                       obj.set({ lockMovementX: next, lockMovementY: next, lockScalingX: next, lockScalingY: next, lockRotation: next, selectable: !next });
-                      fabricRef.current?.renderAll(); refreshLayers();
+                      fabricRef.current?.renderAll(); refreshLayers(); saveHistory();
                     }} className="opacity-50 hover:opacity-100">
                       {isLocked ? <Lock className="h-3 w-3 text-amber-300" /> : <Unlock className="h-3 w-3" />}
                     </button>
@@ -521,8 +889,8 @@ export default function App() {
             </div>
             <div className="flex h-8 items-center justify-between border-t border-[#383838] bg-[#232323] px-2">
               <div className="flex gap-0.5">
-                <button onClick={() => { const c = fabricRef.current; const o = c?.getActiveObject(); if (c && o) { c.bringForward(o); c.renderAll(); refreshLayers(); } }} className="rounded p-1.5 text-[#9ca3af] hover:bg-[#333] hover:text-white"><ArrowUp className="h-3.5 w-3.5" /></button>
-                <button onClick={() => { const c = fabricRef.current; const o = c?.getActiveObject(); if (c && o) { c.sendBackwards(o); c.renderAll(); refreshLayers(); } }} className="rounded p-1.5 text-[#9ca3af] hover:bg-[#333] hover:text-white"><ArrowDown className="h-3.5 w-3.5" /></button>
+                <button onClick={() => { const c = fabricRef.current; const o = c?.getActiveObject(); if (c && o) { c.bringForward(o); c.renderAll(); refreshLayers(); saveHistory(); } }} className="rounded p-1.5 text-[#9ca3af] hover:bg-[#333] hover:text-white"><ArrowUp className="h-3.5 w-3.5" /></button>
+                <button onClick={() => { const c = fabricRef.current; const o = c?.getActiveObject(); if (c && o) { c.sendBackwards(o); c.renderAll(); refreshLayers(); saveHistory(); } }} className="rounded p-1.5 text-[#9ca3af] hover:bg-[#333] hover:text-white"><ArrowDown className="h-3.5 w-3.5" /></button>
               </div>
               <div className="flex gap-0.5">
                 <button onClick={duplicateSelected} className="rounded p-1.5 text-[#9ca3af] hover:bg-[#333] hover:text-white"><Copy className="h-3.5 w-3.5" /></button>
@@ -532,6 +900,21 @@ export default function App() {
           </section>
         </aside>
       </div>
+
+      <NewDocModal
+        open={newModalOpen}
+        initialName={docName}
+        initialWidthMM={docWidthMM}
+        initialHeightMM={docHeightMM}
+        onClose={() => setNewModalOpen(false)}
+        onCreate={handleCreateNewDoc}
+      />
+
+      {toastMsg && (
+        <div className="fixed bottom-6 left-1/2 z-50 -translate-x-1/2 rounded-full bg-blue-600 px-4 py-1.5 text-xs font-medium text-white shadow-lg">
+          {toastMsg}
+        </div>
+      )}
     </div>
   );
 }
