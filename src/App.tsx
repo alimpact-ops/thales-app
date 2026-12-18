@@ -19,6 +19,10 @@ import {
   parseThalesFile,
 } from './core/storage';
 import { attachSmartSnapping, type SnapGuide } from './canvas/snapping';
+import {
+  applyPhotoshopTransformControls,
+  attachPhotoshopShiftMove,
+} from './canvas/photoshopTransform';
 import { importAssetFile } from './importers/importFile';
 import { NewDocModal } from './components/NewDocModal';
 import { ExportModal } from './components/ExportModal';
@@ -147,40 +151,7 @@ export default function App() {
   }, [activeCursor, activeTool, handActive, isSpaceDown]);
 
   useEffect(() => {
-    const inv = 1 / Math.max(zoom, 0.25);
-    const size = Math.max(2, Math.min(10, 6.5 * inv));
-    const borderW = Math.max(0.35, Math.min(1.5, 1 * inv));
-
-    const styleOpts = {
-      transparentCorners: false,
-      cornerStyle: 'rect' as const,
-      cornerColor: '#ffffff',
-      cornerStrokeColor: '#3b82f6',
-      borderColor: '#3b82f6',
-      cornerSize: size,
-      borderScaleFactor: borderW,
-      padding: 0,
-    };
-
-    fabric.Object.prototype.set(styleOpts);
-
-    const controls = (
-      fabric.Object.prototype as unknown as {
-        controls?: Record<string, { withConnection?: boolean; offsetY?: number }>;
-      }
-    ).controls;
-    if (controls?.mtr) {
-      controls.mtr.withConnection = false;
-      controls.mtr.offsetY = -Math.max(6, Math.min(20, 12 * inv));
-    }
-
-    const c = fabricRef.current;
-    if (c) {
-      c.getObjects().forEach((o) => o.set(styleOpts));
-      const active = c.getActiveObject();
-      if (active) active.set(styleOpts);
-      c.requestRenderAll();
-    }
+    applyPhotoshopTransformControls(zoom, fabricRef.current);
   }, [zoom]);
 
   const docMetaRef = useRef({ name: docName, widthMM: docWidthMM, heightMM: docHeightMM });
@@ -361,6 +332,7 @@ export default function App() {
     });
     fabricRef.current = canvas;
 
+    attachPhotoshopShiftMove(canvas);
     attachSmartSnapping(canvas, (guides) => {
       snapGuidesRef.current = guides;
       canvas.renderAll();
