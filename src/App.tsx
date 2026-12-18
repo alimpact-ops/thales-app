@@ -22,6 +22,7 @@ import { importAssetFile } from './importers/importFile';
 import { NewDocModal } from './components/NewDocModal';
 import { ExportModal } from './components/ExportModal';
 import { TopMenuBar, type MenuGroupDef } from './components/TopMenuBar';
+import { DocumentTabs } from './components/DocumentTabs';
 import {
   exportCleanSvg,
   exportHighResPng,
@@ -31,6 +32,15 @@ import {
 import type { ThalesDocument, ToolType } from './types/document';
 
 type TaggedObject = fabric.Object & { id?: string; customName?: string };
+
+interface WorkspaceTab {
+  id: string;
+  name: string;
+  widthMM: number;
+  heightMM: number;
+  presetKey: string;
+  doc: ThalesDocument | null;
+}
 
 export default function App() {
   const canvasElRef = useRef<HTMLCanvasElement | null>(null);
@@ -47,6 +57,15 @@ export default function App() {
   const docIdRef = useRef<string>('doc_default');
   const autosaveTimerRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+
+  const [tabs, setTabs] = useState<WorkspaceTab[]>([
+    { id: 'doc_default', name: 'Untitled Print', widthMM: 105, heightMM: 60, presetKey: 'label_105x60', doc: null },
+  ]);
+  const [activeTabId, setActiveTabId] = useState<string>('doc_default');
+  const tabsRef = useRef<WorkspaceTab[]>(tabs);
+  useEffect(() => {
+    tabsRef.current = tabs;
+  }, [tabs]);
 
   const [docName, setDocName] = useState('Untitled Print');
   const [docWidthMM, setDocWidthMM] = useState(105);
@@ -330,6 +349,20 @@ export default function App() {
     loadAutosave()
       .then((saved) => {
         if (saved && saved.canvasJson) {
+          const matched = PRINT_PRESETS.find(
+            (pr) => pr.widthMM === saved.artboard.widthMM && pr.heightMM === saved.artboard.heightMM
+          );
+          const restoredTab: WorkspaceTab = {
+            id: saved.id,
+            name: saved.name,
+            widthMM: saved.artboard.widthMM,
+            heightMM: saved.artboard.heightMM,
+            presetKey: matched ? matched.key : 'custom',
+            doc: saved,
+          };
+          tabsRef.current = [restoredTab];
+          setTabs([restoredTab]);
+          setActiveTabId(saved.id);
           loadDocumentIntoCanvas(saved, 'Sesi terakhir dipulihkan otomatis');
         } else {
           saveHistory();
@@ -478,6 +511,106 @@ export default function App() {
     showToast('Colors reset (Default Black / White)');
   }, [showToast]);
 
+  const persistCurrentTabSnapshot = useCallback((): ThalesDocument | null => {
+    const snap = buildDocumentSnapshot();
+    if (!snap) return null;
+    const currentId = docIdRef.current;
+    const nextTabs = tabsRef.current.map((t) =>
+      t.id === currentId
+        ? {
+            ...t,
+            name: snap.name,
+            widthMM: snap.artboard.widthMM,
+            heightMM: snap.artboard.heightMM,
+            doc: snap,
+          }
+        : t
+    );
+    tabsRef.current = nextTabs;
+    setTabs(nextTabs);
+    return snap;
+  }, [buildDocumentSnapshot]);
+
+  const handleSwitchTab = useCallback(
+    (targetId: string) => {
+      if (targetId === docIdRef.current) return;
+      persistCurrentTabSnapshot();
+      const target = tabsRef.current.find((t) => t.id === targetId);
+      if (!target) return;
+      setActiveTabId(targetId);
+      if (target.doc) {
+        loadDocumentIntoCanvas(target.doc);
+      } else {
+        const blankDoc: ThalesDocument = {
+          version: '1.0.0',
+          id: target.id,
+          name: target.name,
+          updatedAt: Date.now(),
+          artboard: {
+            widthMM: target.widthMM,
+            heightMM: target.heightMM,
+            bleedMM: 3,
+            safeMM: 5,
+            backgroundColor: '#ffffff',
+          },
+          canvasJson: { version: '5.3.0', objects: [] },
+        };
+        loadDocumentIntoCanvas(blankDoc);
+      }
+    },
+    [loadDocumentIntoCanvas, persistCurrentTabSnapshot]
+  );
+
+  const handleCloseTab = useCallback(
+    (tabId: string) => {
+      const currentTabs = tabsRef.current;
+      if (currentTabs.length <= 1) {
+        const freshId = `doc_${Date.now()}`;
+        const freshDoc: ThalesDocument = {
+          version: '1.0.0',
+          id: freshId,
+          name: 'Untitled Print',
+          updatedAt: Date.now(),
+          artboard: {
+            widthMM: 105,
+            heightMM: 60,
+            bleedMM: 3,
+            safeMM: 5,
+            backgroundColor: '#ffffff',
+          },
+          canvasJson: { version: '5.3.0', objects: [] },
+        };
+        const freshTab: WorkspaceTab = {
+          id: freshId,
+          name: freshDoc.name,
+          widthMM: 105,
+          heightMM: 60,
+          presetKey: 'label_105x60',
+          doc: freshDoc,
+        };
+        tabsRef.current = [freshTab];
+        setTabs([freshTab]);
+        setActiveTabId(freshId);
+        loadDocumentIntoCanvas(freshDoc, 'Kanvas direset ke dokumen baru');
+        return;
+      }
+
+      const closingIdx = currentTabs.findIndex((t) => t.id === tabId);
+      const remaining = currentTabs.filter((t) => t.id !== tabId);
+      tabsRef.current = remaining;
+      setTabs(remaining);
+
+      if (tabId === docIdRef.current) {
+        const nextTab = remaining[Math.max(0, closingIdx - 1)] ?? remaining[0];
+        setActiveTabId(nextTab.id);
+        if (nextTab.doc) {
+          loadDocumentIntoCanvas(nextTab.doc);
+        }
+      }
+    },
+    [loadDocumentIntoCanvas]
+  );
+
   const handleIncomingFile = useCallback(
     async (file: File, openMode = false) => {
       const c = fabricRef.current;
@@ -485,13 +618,36 @@ export default function App() {
       const lower = file.name.toLowerCase();
       if (lower.endsWith('.thales.json') || lower.endsWith('.json')) {
         try {
+          persistCurrentTabSnapshot();
           const doc = await parseThalesFile(file);
-          loadDocumentIntoCanvas(doc, `Proyek "${doc.name}" dibuka`);
+          if (tabsRef.current.some((t) => t.id === doc.id)) {
+            doc.id = `doc_${Date.now()}`;
+          }
+          const matched = PRINT_PRESETS.find(
+            (pr) => pr.widthMM === doc.artboard.widthMM && pr.heightMM === doc.artboard.heightMM
+          );
+          const newTab: WorkspaceTab = {
+            id: doc.id,
+            name: doc.name,
+            widthMM: doc.artboard.widthMM,
+            heightMM: doc.artboard.heightMM,
+            presetKey: matched ? matched.key : 'custom',
+            doc,
+          };
+          const nextTabs = [...tabsRef.current, newTab];
+          tabsRef.current = nextTabs;
+          setTabs(nextTabs);
+          setActiveTabId(doc.id);
+          loadDocumentIntoCanvas(doc, `Proyek "${doc.name}" dibuka di tab baru`);
           await saveAutosave(doc);
         } catch (err) {
           showToast(err instanceof Error ? err.message : 'Gagal membuka proyek');
         }
         return;
+      }
+
+      if (openMode && lower.endsWith('.psd')) {
+        persistCurrentTabSnapshot();
       }
 
       showToast(`Membuka ${file.name}...`);
@@ -503,12 +659,26 @@ export default function App() {
           openMode
             ? {
                 openAsNewDocument: (wMM, hMM, cleanName) => {
+                  const newId = `doc_${Date.now()}`;
+                  docIdRef.current = newId;
                   c.clear();
                   setDocName(cleanName);
                   setDocWidthMM(wMM);
                   setDocHeightMM(hMM);
                   docMetaRef.current = { name: cleanName, widthMM: wMM, heightMM: hMM };
                   setPresetKey('custom');
+                  const newTab: WorkspaceTab = {
+                    id: newId,
+                    name: cleanName,
+                    widthMM: wMM,
+                    heightMM: hMM,
+                    presetKey: 'custom',
+                    doc: null,
+                  };
+                  const nextTabs = [...tabsRef.current, newTab];
+                  tabsRef.current = nextTabs;
+                  setTabs(nextTabs);
+                  setActiveTabId(newId);
                   c.setWidth(mmToPx(wMM));
                   c.setHeight(mmToPx(hMM));
                   c.setBackgroundColor('#ffffff', () => c.renderAll());
@@ -542,7 +712,7 @@ export default function App() {
         showToast(err instanceof Error ? err.message : 'Gagal mengimpor file.');
       }
     },
-    [fitToScreen, loadDocumentIntoCanvas, refreshLayers, saveHistory, showToast, syncProps, tagObj]
+    [fitToScreen, loadDocumentIntoCanvas, persistCurrentTabSnapshot, refreshLayers, saveHistory, showToast, syncProps, tagObj]
   );
 
   const handleSaveProject = useCallback(() => {
@@ -554,29 +724,39 @@ export default function App() {
 
   const handleCreateNewDoc = useCallback(
     (name: string, widthMM: number, heightMM: number) => {
-      const c = fabricRef.current;
-      if (!c) return;
-      docIdRef.current = `doc_${Date.now()}`;
-      setDocName(name);
-      setDocWidthMM(widthMM);
-      setDocHeightMM(heightMM);
-      docMetaRef.current = { name, widthMM, heightMM };
+      persistCurrentTabSnapshot();
+      const newId = `doc_${Date.now()}`;
       const matched = PRINT_PRESETS.find((p) => p.widthMM === widthMM && p.heightMM === heightMM);
-      setPresetKey(matched ? matched.key : 'custom');
-
-      c.clear();
-      c.setWidth(mmToPx(widthMM));
-      c.setHeight(mmToPx(heightMM));
-      c.setBackgroundColor('#ffffff', () => {
-        c.renderAll();
-        refreshLayers();
-        syncProps();
-        saveHistory();
-        setTimeout(fitToScreen, 20);
-        showToast(`Dokumen baru ${widthMM}×${heightMM} mm siap`);
-      });
+      const newDoc: ThalesDocument = {
+        version: '1.0.0',
+        id: newId,
+        name,
+        updatedAt: Date.now(),
+        artboard: {
+          widthMM,
+          heightMM,
+          bleedMM: 3,
+          safeMM: 5,
+          backgroundColor: '#ffffff',
+        },
+        canvasJson: { version: '5.3.0', objects: [] },
+      };
+      const newTab: WorkspaceTab = {
+        id: newId,
+        name,
+        widthMM,
+        heightMM,
+        presetKey: matched ? matched.key : 'custom',
+        doc: newDoc,
+      };
+      const nextTabs = [...tabsRef.current, newTab];
+      tabsRef.current = nextTabs;
+      setTabs(nextTabs);
+      setActiveTabId(newId);
+      loadDocumentIntoCanvas(newDoc, `Tab baru "${name}" (${widthMM}×${heightMM} mm) siap`);
+      scheduleAutosave();
     },
-    [fitToScreen, refreshLayers, saveHistory, showToast, syncProps]
+    [loadDocumentIntoCanvas, persistCurrentTabSnapshot, scheduleAutosave]
   );
 
   const undo = useCallback(() => {
@@ -804,6 +984,13 @@ export default function App() {
     setDocWidthMM(p.widthMM);
     setDocHeightMM(p.heightMM);
     docMetaRef.current = { ...docMetaRef.current, widthMM: p.widthMM, heightMM: p.heightMM };
+    setTabs((prev) =>
+      prev.map((t) =>
+        t.id === docIdRef.current
+          ? { ...t, widthMM: p.widthMM, heightMM: p.heightMM, presetKey: key }
+          : t
+      )
+    );
     c.setWidth(mmToPx(p.widthMM));
     c.setHeight(mmToPx(p.heightMM));
     c.renderAll();
@@ -1043,7 +1230,12 @@ export default function App() {
         <input
           type="text"
           value={docName}
-          onChange={(e) => { setDocName(e.target.value); scheduleAutosave(); }}
+          onChange={(e) => {
+            const val = e.target.value;
+            setDocName(val);
+            setTabs((prev) => prev.map((t) => (t.id === docIdRef.current ? { ...t, name: val || 'Untitled' } : t)));
+            scheduleAutosave();
+          }}
           title="Klik untuk ganti nama proyek"
           className="w-32 truncate rounded border border-transparent bg-transparent px-1 py-0.5 font-medium text-white outline-none hover:border-[#383838] focus:border-blue-500 focus:bg-[#1e1e1e]"
         />
@@ -1232,7 +1424,15 @@ export default function App() {
           </div>
         </aside>
 
-        {/* Center Viewport with Rulers & Drag-Drop */}
+        {/* Center Column: Document Tabs + Viewport */}
+        <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+          <DocumentTabs
+            tabs={tabs}
+            activeTabId={activeTabId}
+            onSelect={handleSwitchTab}
+            onClose={handleCloseTab}
+            onNew={() => setNewModalOpen(true)}
+          />
         <main
           ref={viewportRef}
           onDragOver={(e) => { e.preventDefault(); setIsDraggingFile(true); }}
@@ -1303,6 +1503,7 @@ export default function App() {
             V Move · H Hand · Z Zoom · I Eyedropper · X Swap · D Reset · Cmd+J Dup · Cmd+[/] Order · Cmd+0 Fit
           </div>
         </main>
+        </div>
 
         {/* Right Panel: Properties + Layers */}
         <aside className="flex w-64 shrink-0 flex-col border-l border-[#383838] bg-[#282828]">
