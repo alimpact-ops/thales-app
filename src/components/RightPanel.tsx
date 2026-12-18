@@ -5,13 +5,14 @@ import {
   Layers, FlipHorizontal2, FlipVertical2, Bold, Italic, Underline,
   AlignLeft, AlignCenter, AlignRight, AlignJustify, Plus, Ban,
   AlignStartVertical, AlignCenterVertical, AlignEndVertical,
-  AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal
+  AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, Sparkles, Loader2
 } from 'lucide-react';
 
 export interface InspectorProps {
   type: string;
   isText: boolean;
   isRect: boolean;
+  isImage: boolean;
   hasFill: boolean;
   x: string;
   y: string;
@@ -68,6 +69,8 @@ interface RightPanelProps {
   onGroup: () => void;
   onDuplicate: () => void;
   onDelete: () => void;
+  isTracing: boolean;
+  onVectorizeImage: (mode: 'bw' | 'color') => void;
 }
 
 const DEFAULT_SWATCHES = [
@@ -106,6 +109,8 @@ export function RightPanel({
   onGroup,
   onDuplicate,
   onDelete,
+  isTracing,
+  onVectorizeImage,
 }: RightPanelProps) {
   const [activeTab, setActiveTab] = useState<'properties' | 'character' | 'swatches'>('properties');
   const [swatches, setSwatches] = useState<string[]>(DEFAULT_SWATCHES);
@@ -243,6 +248,36 @@ export function RightPanel({
                 <span className="text-[10px] text-[#9ca3af]">px</span>
               </div>
             </div>
+
+            {/* 1-Click Image Trace to Vector (for Raster / PSD / PNG Layers) */}
+            {props.isImage && (
+              <div className="space-y-1.5 rounded-md border border-purple-500/40 bg-purple-500/10 p-2">
+                <div className="flex items-center justify-between">
+                  <span className="flex items-center gap-1 text-[10px] font-semibold text-purple-300">
+                    <Sparkles className="h-3 w-3" /> Convert to Vector
+                  </span>
+                  {isTracing && <Loader2 className="h-3 w-3 animate-spin text-purple-300" />}
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    disabled={isTracing}
+                    onClick={() => onVectorizeImage('bw')}
+                    className="rounded border border-purple-500/40 bg-[#1e1e1e] px-2 py-1 text-[10px] font-medium text-white hover:bg-purple-600 disabled:opacity-50"
+                  >
+                    Logo (B&W)
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isTracing}
+                    onClick={() => onVectorizeImage('color')}
+                    className="rounded border border-purple-500/40 bg-purple-600 px-2 py-1 text-[10px] font-medium text-white hover:bg-purple-500 disabled:opacity-50"
+                  >
+                    Multi-Color
+                  </button>
+                </div>
+              </div>
+            )}
 
             {/* Quick Align to Artboard */}
             <div className="flex items-center justify-between border-t border-[#383838] pt-2">

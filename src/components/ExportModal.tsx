@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { X, FileText, FileCode2, Image as ImageIcon, Loader2 } from 'lucide-react';
+import { X, FileText, FileCode2, Image as ImageIcon, Loader2, Sparkles } from 'lucide-react';
 import type { PdfExportOptions } from '../exporters/exportPrint';
 
 interface ExportModalProps {
@@ -9,7 +9,7 @@ interface ExportModalProps {
   heightMM: number;
   onClose: () => void;
   onExportPdf: (opts: PdfExportOptions) => Promise<void>;
-  onExportSvg: () => void;
+  onExportSvg: (autoVectorizeImages: boolean) => Promise<void>;
   onExportPng: () => void;
 }
 
@@ -25,17 +25,29 @@ export function ExportModal({
 }: ExportModalProps) {
   const [includeCropMarks, setIncludeCropMarks] = useState(true);
   const [bleedMM, setBleedMM] = useState(3);
+  const [autoVectorizeImages, setAutoVectorizeImages] = useState(false);
   const [exportingPdf, setExportingPdf] = useState(false);
+  const [exportingSvg, setExportingSvg] = useState(false);
 
   if (!open) return null;
 
   const handlePdf = async () => {
     setExportingPdf(true);
     try {
-      await onExportPdf({ includeCropMarks, bleedMM });
+      await onExportPdf({ includeCropMarks, bleedMM, autoVectorizeImages });
       onClose();
     } finally {
       setExportingPdf(false);
+    }
+  };
+
+  const handleSvg = async () => {
+    setExportingSvg(true);
+    try {
+      await onExportSvg(autoVectorizeImages);
+      onClose();
+    } finally {
+      setExportingSvg(false);
     }
   };
 
@@ -55,6 +67,25 @@ export function ExportModal({
         </div>
 
         <div className="space-y-3 p-4">
+          {/* Auto-Vectorize Option */}
+          <div className="rounded-md border border-purple-500/35 bg-purple-500/10 p-2.5">
+            <label className="flex cursor-pointer items-center justify-between gap-2 text-[11px]">
+              <span className="flex items-center gap-1.5 font-medium text-white">
+                <Sparkles className="h-3.5 w-3.5 text-purple-400" />
+                Auto-Vectorize semua gambar saat export
+              </span>
+              <input
+                type="checkbox"
+                checked={autoVectorizeImages}
+                onChange={(e) => setAutoVectorizeImages(e.target.checked)}
+                className="accent-purple-500"
+              />
+            </label>
+            <p className="mt-1 text-[10px] text-[#9ca3af]">
+              Cocok untuk logo & grafis kemasan tanpa Illustrator. Matikan jika desain berisi foto.
+            </p>
+          </div>
+
           {/* PDF Vector Print-Ready Card */}
           <div className="rounded-md border border-blue-500/40 bg-[#1e1e1e] p-3">
             <div className="flex items-center justify-between">
@@ -99,8 +130,8 @@ export function ExportModal({
 
             <button
               type="button"
-              disabled={exportingPdf}
-              onClick={handlePdf}
+              disabled={exportingPdf || exportingSvg}
+              onClick={() => { void handlePdf(); }}
               className="mt-3 flex w-full items-center justify-center gap-1.5 rounded bg-blue-600 py-1.5 text-xs font-medium text-white hover:bg-blue-500 disabled:opacity-50"
             >
               {exportingPdf ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FileText className="h-3.5 w-3.5" />}
@@ -112,11 +143,12 @@ export function ExportModal({
           <div className="grid grid-cols-2 gap-2">
             <button
               type="button"
-              onClick={() => { onExportSvg(); onClose(); }}
-              className="flex flex-col items-start gap-1 rounded-md border border-[#383838] bg-[#1e1e1e] p-2.5 text-left hover:border-emerald-500/50 hover:bg-[#252525]"
+              disabled={exportingPdf || exportingSvg}
+              onClick={() => { void handleSvg(); }}
+              className="flex flex-col items-start gap-1 rounded-md border border-[#383838] bg-[#1e1e1e] p-2.5 text-left hover:border-emerald-500/50 hover:bg-[#252525] disabled:opacity-50"
             >
               <div className="flex items-center gap-1.5 text-emerald-400">
-                <FileCode2 className="h-3.5 w-3.5" />
+                {exportingSvg ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FileCode2 className="h-3.5 w-3.5" />}
                 <span className="text-xs font-semibold text-white">SVG Vector</span>
               </div>
               <span className="text-[10px] text-[#9ca3af]">Skala 1:1 mm, editable</span>
@@ -124,8 +156,9 @@ export function ExportModal({
 
             <button
               type="button"
+              disabled={exportingPdf || exportingSvg}
               onClick={() => { onExportPng(); onClose(); }}
-              className="flex flex-col items-start gap-1 rounded-md border border-[#383838] bg-[#1e1e1e] p-2.5 text-left hover:border-amber-500/50 hover:bg-[#252525]"
+              className="flex flex-col items-start gap-1 rounded-md border border-[#383838] bg-[#1e1e1e] p-2.5 text-left hover:border-amber-500/50 hover:bg-[#252525] disabled:opacity-50"
             >
               <div className="flex items-center gap-1.5 text-amber-400">
                 <ImageIcon className="h-3.5 w-3.5" />
@@ -136,7 +169,7 @@ export function ExportModal({
           </div>
 
           <p className="text-[10px] text-[#9ca3af]">
-            Garis bantu Bleed, Safe Area, Grid, dan Smart Guides otomatis disembunyikan saat export.
+            Garis bantu Bleed, Safe Area, Grid, dan Guides otomatis disembunyikan saat export.
           </p>
         </div>
       </div>

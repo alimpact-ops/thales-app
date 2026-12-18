@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { mmToPx, pxToMM } from './core/units';
 import { GOOGLE_FONTS, loadGoogleFont } from './core/fonts';
+import { traceFabricImageToVector, type VectorizeMode } from './core/vectorizer';
 import { PRINT_PRESETS } from './core/presets';
 import {
   saveAutosave,
@@ -99,12 +100,14 @@ export default function App() {
   const [newModalOpen, setNewModalOpen] = useState(false);
   const [exportModalOpen, setExportModalOpen] = useState(false);
   const [saveStatus, setSaveStatus] = useState<'saved' | 'saving'>('saved');
+  const [isTracing, setIsTracing] = useState(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
   const [props, setProps] = useState<InspectorProps>({
     type: 'None',
     isText: false,
     isRect: false,
+    isImage: false,
     hasFill: true,
     x: '0.0', y: '0.0', w: '0.0', h: '0.0',
     angle: 0, rx: 0, opacity: 100,
@@ -247,7 +250,7 @@ export default function App() {
     if (!c) return;
     const obj = c.getActiveObject();
     if (!obj) {
-      setProps((p) => ({ ...p, type: 'None', isText: false }));
+      setProps((p) => ({ ...p, type: 'None', isText: false, isRect: false, isImage: false }));
       return;
     }
     const fill = typeof obj.fill === 'string' && obj.fill.startsWith('#') ? obj.fill : '#000000';
@@ -256,10 +259,12 @@ export default function App() {
     const textObj = isText ? (obj as fabric.IText) : null;
 
     const isRect = obj.type === 'rect';
+    const isImage = obj.type === 'image';
     setProps({
       type: (obj.type || 'object').toUpperCase(),
       isText,
       isRect,
+      isImage,
       hasFill: Boolean(obj.fill && obj.fill !== 'transparent'),
       x: pxToMM(obj.left ?? 0).toFixed(1),
       y: pxToMM(obj.top ?? 0).toFixed(1),
@@ -1332,6 +1337,40 @@ export default function App() {
     [refreshLayers, saveHistory]
   );
 
+  const handleVectorizeSelected = useCallback(
+    async (mode: VectorizeMode) => {
+      const c = fabricRef.current;
+      const obj = c?.getActiveObject() as TaggedObject | null;
+      if (!c || !obj || obj.type !== 'image') return;
+      setIsTracing(true);
+      showToast(mode === 'bw' ? 'Mengonversi logo ke vektor B&W...' : 'Mengonversi gambar ke vektor multi-warna...');
+      try {
+        const vectorGroup = await traceFabricImageToVector(obj as fabric.Image, mode);
+        const idx = c.getObjects().indexOf(obj);
+        const baseName = obj.customName || 'Layer';
+        tagObj(vectorGroup, `${baseName} [Vector]`);
+        c.remove(obj);
+        if (idx !== -1) {
+          c.insertAt(vectorGroup, idx, false);
+        } else {
+          c.add(vectorGroup);
+        }
+        c.setActiveObject(vectorGroup);
+        c.requestRenderAll();
+        refreshLayers();
+        syncProps();
+        saveHistory();
+        showToast('Berhasil dikonversi menjadi vektor tajam!');
+      } catch (err) {
+        console.error(err);
+        showToast(err instanceof Error ? err.message : 'Gagal mengonversi ke vektor.');
+      } finally {
+        setIsTracing(false);
+      }
+    },
+    [refreshLayers, saveHistory, showToast, syncProps, tagObj]
+  );
+
   const handleArrangeLayer = useCallback(
     (dir: 'front' | 'forward' | 'backward' | 'back') => {
       const c = fabricRef.current; const o = c?.getActiveObject();
@@ -1823,6 +1862,8 @@ export default function App() {
           onGroup={groupSelected}
           onDuplicate={duplicateSelected}
           onDelete={deleteSelected}
+          isTracing={isTracing}
+          onVectorizeImage={(mode) => { void handleVectorizeSelected(mode); }}
         />
       </div>
 
@@ -1849,13 +1890,13 @@ export default function App() {
           });
           showToast('PDF Print-Ready berhasil diunduh!');
         }}
-        onExportSvg={() => {
+        onExportSvg={async (autoVectorize: boolean) => {
           const c = fabricRef.current;
           if (!c) return;
-          exportCleanSvg(c, docWidthMM, docHeightMM, docName, (en) => {
+          await exportCleanSvg(c, docWidthMM, docHeightMM, docName, (en) => {
             renderGuidesRef.current = en;
-          });
-          showToast('Clean Vector SVG berhasil diunduh!');
+          }, autoVectorize);
+          showToast(autoVectorize ? 'Full Vector SVG berhasil diunduh!' : 'Clean Vector SVG berhasil diunduh!');
         }}
         onExportPng={() => {
           const c = fabricRef.current;
