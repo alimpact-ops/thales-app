@@ -78,6 +78,9 @@ export default function App() {
   const [addingFont, setAddingFont] = useState(false);
   const [customFontQuery, setCustomFontQuery] = useState('');
   const [activeTool, setActiveTool] = useState<ToolType>('select');
+  const [isSpaceDown, setIsSpaceDown] = useState(false);
+  const [isAltDown, setIsAltDown] = useState(false);
+  const [isPanningUI, setIsPanningUI] = useState(false);
   const [fgColor, setFgColor] = useState('#1e293b');
   const [bgColor, setBgColor] = useState('#ffffff');
   const [zoom, setZoom] = useState(1);
@@ -102,22 +105,33 @@ export default function App() {
   });
 
   const activeToolRef = useRef<ToolType>(activeTool);
+  const handActive = activeTool === 'hand' || isSpaceDown;
+  const activeCursor = handActive
+    ? isPanningUI
+      ? 'grabbing'
+      : 'grab'
+    : activeTool === 'zoom'
+      ? isAltDown
+        ? 'zoom-out'
+        : 'zoom-in'
+      : activeTool === 'eyedropper'
+        ? 'crosshair'
+        : 'default';
+
   useEffect(() => {
     activeToolRef.current = activeTool;
     const c = fabricRef.current;
     if (!c) return;
-    const lockCanvas = activeTool === 'hand' || activeTool === 'zoom';
-    c.selection = !lockCanvas;
+    const lockCanvas = handActive || activeTool === 'zoom';
+    c.selection = activeTool === 'select' && !isSpaceDown;
     c.skipTargetFind = lockCanvas;
-    c.defaultCursor =
-      activeTool === 'hand'
-        ? 'grab'
-        : activeTool === 'zoom'
-          ? 'zoom-in'
-          : activeTool === 'eyedropper'
-            ? 'crosshair'
-            : 'default';
-  }, [activeTool]);
+    c.defaultCursor = activeCursor;
+    c.hoverCursor = activeTool === 'select' && !isSpaceDown ? 'move' : activeCursor;
+    c.moveCursor = activeTool === 'select' && !isSpaceDown ? 'move' : activeCursor;
+    c.setCursor(activeCursor);
+    const upper = (c as unknown as { upperCanvasEl?: HTMLCanvasElement }).upperCanvasEl;
+    if (upper) upper.style.cursor = activeCursor;
+  }, [activeCursor, activeTool, handActive, isSpaceDown]);
 
   useEffect(() => {
     const inv = 1 / Math.max(zoom, 0.25);
@@ -882,7 +896,13 @@ export default function App() {
       const tag = document.activeElement?.tagName.toLowerCase();
       const activeObj = fabricRef.current?.getActiveObject() as fabric.IText | undefined;
       const isTyping = tag === 'input' || tag === 'textarea' || Boolean(activeObj?.isEditing);
-      if (e.code === 'Space' && !isTyping) spaceRef.current = true;
+      if (e.key === 'Alt') setIsAltDown(true);
+      if (e.code === 'Space' && !isTyping) {
+        e.preventDefault();
+        spaceRef.current = true;
+        setIsSpaceDown(true);
+        return;
+      }
       if (isTyping) return;
 
       const mod = e.metaKey || e.ctrlKey;
@@ -950,10 +970,30 @@ export default function App() {
         if (key === 'l') addLine();
       }
     };
-    const onKeyUp = (e: KeyboardEvent) => { if (e.code === 'Space') spaceRef.current = false; };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.code === 'Space') {
+        spaceRef.current = false;
+        setIsSpaceDown(false);
+        panningRef.current = false;
+        setIsPanningUI(false);
+      }
+      if (e.key === 'Alt') setIsAltDown(false);
+    };
+    const onBlur = () => {
+      spaceRef.current = false;
+      panningRef.current = false;
+      setIsSpaceDown(false);
+      setIsAltDown(false);
+      setIsPanningUI(false);
+    };
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
-    return () => { window.removeEventListener('keydown', onKeyDown); window.removeEventListener('keyup', onKeyUp); };
+    window.addEventListener('blur', onBlur);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onBlur);
+    };
   }, [
     addCircle, addLine, addRect, addText, copySelected, deleteSelected,
     duplicateSelected, fitToScreen, groupSelected, handleSaveProject,
@@ -1444,13 +1484,15 @@ export default function App() {
             if (f) handleIncomingFile(f, false);
           }}
           onMouseDown={(e) => {
-            if (activeTool === 'zoom') {
+            if (activeTool === 'zoom' && !spaceRef.current) {
               const delta = e.altKey ? -0.25 : 0.25;
               setZoom((z) => Math.max(0.1, Math.min(6, +(z + delta).toFixed(2))));
               return;
             }
             if (spaceRef.current || activeTool === 'hand') {
+              e.preventDefault();
               panningRef.current = true;
+              setIsPanningUI(true);
               panStartRef.current = { x: e.clientX - pan.x, y: e.clientY - pan.y };
             }
           }}
@@ -1458,11 +1500,24 @@ export default function App() {
             if (!panningRef.current) return;
             setPan({ x: e.clientX - panStartRef.current.x, y: e.clientY - panStartRef.current.y });
           }}
-          onMouseUp={() => { panningRef.current = false; }}
-          className={`relative flex flex-1 items-center justify-center overflow-hidden bg-[#1a1a1a] ${
-            activeTool === 'hand' ? 'cursor-grab' : activeTool === 'zoom' ? 'cursor-zoom-in' : ''
-          }`}
-          style={{ backgroundImage: 'radial-gradient(#2a2a2a 1px, transparent 1px)', backgroundSize: '20px 20px' }}
+          onMouseUp={() => {
+            if (panningRef.current) {
+              panningRef.current = false;
+              setIsPanningUI(false);
+            }
+          }}
+          onMouseLeave={() => {
+            if (panningRef.current) {
+              panningRef.current = false;
+              setIsPanningUI(false);
+            }
+          }}
+          className="relative flex flex-1 items-center justify-center overflow-hidden bg-[#1a1a1a]"
+          style={{
+            backgroundImage: 'radial-gradient(#2a2a2a 1px, transparent 1px)',
+            backgroundSize: '20px 20px',
+            cursor: activeCursor,
+          }}
         >
           <div className="relative" style={{ transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`, transformOrigin: 'center center' }}>
             {showRulers && (
