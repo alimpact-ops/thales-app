@@ -50,11 +50,13 @@ import { NewDocModal } from './components/NewDocModal';
 import { ExportModal } from './components/ExportModal';
 import { TopMenuBar, type MenuGroupDef } from './components/TopMenuBar';
 import { DocumentTabs } from './components/DocumentTabs';
+import { HomeScreen } from './components/HomeScreen';
 import { RightPanel, type InspectorProps } from './components/RightPanel';
 import { PhotoshopRulers } from './components/PhotoshopRulers';
 import {
   exportCleanSvg,
   exportHighResPng,
+  exportHighResWebp,
   exportPrintPdf,
   type PdfExportOptions,
 } from './exporters/exportPrint';
@@ -1456,7 +1458,7 @@ export default function App() {
         { label: 'Place Embedded (.PSD / .SVG / IMG)...', onClick: () => assetInputRef.current?.click() },
         { divider: true },
         { label: 'Save Project (.thales.json)', shortcut: '⌘S', onClick: handleSaveProject },
-        { label: 'Export Print-Ready (PDF / SVG / PNG)...', shortcut: '⌘E', onClick: () => setExportModalOpen(true) },
+        { label: 'Export Print-Ready (PDF / SVG / PNG / WebP)...', shortcut: '⌘E', onClick: () => setExportModalOpen(true) },
       ],
     },
     {
@@ -1808,13 +1810,32 @@ export default function App() {
 
         {/* Center Column: Document Tabs + Viewport */}
         <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-          <DocumentTabs
-            tabs={tabs}
-            activeTabId={activeTabId}
-            onSelect={handleSwitchTab}
-            onClose={handleCloseTab}
-            onNew={() => setNewModalOpen(true)}
-          />
+          {tabs.length === 0 ? (
+            <HomeScreen
+              onNewFile={() => setNewModalOpen(true)}
+              onOpenFile={() => {
+                const input = document.createElement('input');
+                input.type = 'file';
+                input.accept = '.thales.json,.json,.psd,.svg,.png,.jpg,.jpeg,.webp';
+                input.onchange = () => {
+                  const f = input.files?.[0];
+                  if (f) handleIncomingFile(f, true);
+                };
+                input.click();
+              }}
+              onDropFiles={(files) => {
+                Array.from(files).forEach((f) => handleIncomingFile(f, true));
+              }}
+            />
+          ) : (
+            <DocumentTabs
+              tabs={tabs}
+              activeTabId={activeTabId}
+              onSelect={handleSwitchTab}
+              onClose={handleCloseTab}
+              onNew={() => setNewModalOpen(true)}
+            />
+          )}
         <main
           ref={viewportRef}
           onDragOver={(e) => { e.preventDefault(); setIsDraggingFile(true); }}
@@ -1973,6 +1994,14 @@ export default function App() {
             renderGuidesRef.current = en;
           });
           showToast('PNG 300 DPI berhasil diunduh!');
+        }}
+        onExportWebp={() => {
+          const c = fabricRef.current;
+          if (!c) return;
+          exportHighResWebp(c, docWidthMM, docHeightMM, docName, (en) => {
+            renderGuidesRef.current = en;
+          });
+          showToast('WebP 300 DPI berhasil diunduh!');
         }}
       />
 

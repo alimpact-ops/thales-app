@@ -226,3 +226,42 @@ export async function exportPrintPdf(
     canvas.renderAll();
   }
 }
+
+export function exportHighResWebp(
+  canvas: fabric.Canvas,
+  docWidthMM: number,
+  _docHeightMM: number,
+  docName: string,
+  setOverlayEnabled?: (enabled: boolean) => void,
+  quality = 0.92
+): void {
+  const prevVpt = canvas.viewportTransform ? [...canvas.viewportTransform] : null;
+  const prevZoom = canvas.getZoom();
+  setOverlayEnabled?.(false);
+  canvas.setViewportTransform([1, 0, 0, 1, 0, 0]);
+  canvas.setZoom(1);
+  canvas.renderAll();
+
+  const targetWidthPx = Math.round((docWidthMM / 25.4) * 300);
+  const multiplier = Math.max(1, targetWidthPx / Math.max(1, canvas.getWidth()));
+
+  const dataUrl = canvas.toDataURL({
+    format: 'webp',
+    quality,
+    multiplier,
+    enableRetinaScaling: false,
+  });
+
+  if (prevVpt) canvas.setViewportTransform(prevVpt);
+  canvas.setZoom(prevZoom);
+  setOverlayEnabled?.(true);
+  canvas.renderAll();
+
+  const a = document.createElement('a');
+  a.href = dataUrl;
+  const safeName = (docName || 'thales-export').replace(/[^a-zA-Z0-9_-]+/g, '-');
+  a.download = `${safeName}-300dpi.webp`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+}
