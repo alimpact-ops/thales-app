@@ -161,6 +161,15 @@ async function importPsdFile(
         const dataUrl = layer.canvas.toDataURL('image/png');
         await new Promise<void>((resolve) => {
           fabric.Image.fromURL(dataUrl, (img) => {
+        if (options?.openAsNewDocument) {
+          const wPx = Math.max(100, img.width || 800);
+          const hPx = Math.max(100, img.height || 600);
+          const wMM = Math.max(10, Math.min(3000, +((wPx / 96) * 25.4).toFixed(1)));
+          const hMM = Math.max(10, Math.min(3000, +((hPx / 96) * 25.4).toFixed(1)));
+          const cleanName = file.name.replace(/\.[^.]+$/, '');
+          options.openAsNewDocument(wMM, hMM, cleanName);
+          img.set({ left: canvas.getWidth() / 2, top: canvas.getHeight() / 2, originX: 'center', originY: 'center' });
+        }
             img.set({
               left: offsetX + (layer.left ?? 0) * uniformScale,
               top: offsetY + (layer.top ?? 0) * uniformScale,
@@ -208,13 +217,21 @@ async function importPsdFile(
     : 'Tidak ada layer yang bisa diimpor (coba simpan dengan Maximize Compatibility)';
 }
 
-function importSvgFile(file: File, canvas: fabric.Canvas, tagObj: TagFn): Promise<string> {
+function importSvgFile(file: File, canvas: fabric.Canvas, tagObj: TagFn, options?: ImportOptions): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => {
       const svgText = String(reader.result ?? '');
-      fabric.loadSVGFromString(svgText, (objects, options) => {
-        const obj = fabric.util.groupSVGElements(objects, options);
+      fabric.loadSVGFromString(svgText, (objects, svgOpts) => {
+        const obj = fabric.util.groupSVGElements(objects, svgOpts);
+        if (options?.openAsNewDocument) {
+          const wPx = Math.max(100, Math.round(obj.getScaledWidth() || 800));
+          const hPx = Math.max(100, Math.round(obj.getScaledHeight() || 600));
+          const wMM = Math.max(10, Math.min(3000, +((wPx / 96) * 25.4).toFixed(1)));
+          const hMM = Math.max(10, Math.min(3000, +((hPx / 96) * 25.4).toFixed(1)));
+          options.openAsNewDocument(wMM, hMM, file.name.replace(/\.svg$/i, ''));
+          obj.set({ left: canvas.getWidth() / 2, top: canvas.getHeight() / 2, originX: 'center', originY: 'center' });
+        }
         obj.scaleToWidth(Math.min(canvas.getWidth() * 0.45, 180));
         canvas.centerObject(obj);
         tagObj(obj, `SVG: ${file.name.slice(0, 14)}`);
@@ -260,7 +277,7 @@ export async function importAssetFile(
     return importPsdFile(file, canvas, tagObj, options);
   }
   if (lower.endsWith('.svg') || file.type === 'image/svg+xml') {
-    return importSvgFile(file, canvas, tagObj);
+    return importSvgFile(file, canvas, tagObj, options);
   }
   return importImageFile(file, canvas, tagObj);
 }

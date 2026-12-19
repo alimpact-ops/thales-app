@@ -50,7 +50,11 @@ export function DocumentTabs({
           onDropFiles(e.dataTransfer.files);
         }
       }}
-      data-drop-tab-bar={isDragOver ? 'true' : undefined} className="flex h-7 shrink-0 items-end gap-0.5 overflow-x-auto border-b border-[#383838] bg-[#1e1e1e] px-1 pt-0.5 select-none">
+      data-drop-tab-bar={isDragOver ? 'true' : undefined} className={`flex h-7 shrink-0 items-end gap-0.5 overflow-x-auto border-b px-1 pt-0.5 select-none transition-colors ${
+        isDragOver
+          ? 'border-cyan-400 bg-cyan-950/40 ring-1 ring-inset ring-cyan-400'
+          : 'border-[#383838] bg-[#1e1e1e]'
+      }`}>
       {tabs.map((tab) => {
         const isActive = tab.id === activeTabId;
         return (
