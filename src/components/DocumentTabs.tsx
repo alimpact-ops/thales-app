@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Plus, X, FileText } from 'lucide-react';
 
 export interface DocumentTabItem {
@@ -13,6 +14,7 @@ interface DocumentTabsProps {
   onSelect: (id: string) => void;
   onClose: (id: string) => void;
   onNew: () => void;
+  onDropFiles?: (files: FileList) => void;
 }
 
 export function DocumentTabs({
@@ -21,9 +23,34 @@ export function DocumentTabs({
   onSelect,
   onClose,
   onNew,
+  onDropFiles,
 }: DocumentTabsProps) {
+  const [isDragOver, setIsDragOver] = useState(false);
+
   return (
-    <div className="flex h-7 shrink-0 items-end gap-0.5 overflow-x-auto border-b border-[#383838] bg-[#1e1e1e] px-1 pt-0.5 select-none">
+    <div
+      onDragOver={(e) => {
+        if (!onDropFiles) return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+        if (!isDragOver) setIsDragOver(true);
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+          setIsDragOver(false);
+        }
+      }}
+      onDrop={(e) => {
+        if (!onDropFiles) return;
+        e.preventDefault();
+        e.stopPropagation();
+        setIsDragOver(false);
+        if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+          onDropFiles(e.dataTransfer.files);
+        }
+      }}
+      data-drop-tab-bar={isDragOver ? 'true' : undefined} className="flex h-7 shrink-0 items-end gap-0.5 overflow-x-auto border-b border-[#383838] bg-[#1e1e1e] px-1 pt-0.5 select-none">
       {tabs.map((tab) => {
         const isActive = tab.id === activeTabId;
         return (

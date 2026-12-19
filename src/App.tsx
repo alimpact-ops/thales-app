@@ -1846,6 +1846,11 @@ export default function App() {
               onSelect={handleSwitchTab}
               onClose={handleCloseTab}
               onNew={() => setNewModalOpen(true)}
+              onDropFiles={(files) => {
+                Array.from(files).forEach((f) => {
+                  void handleIncomingFile(f, true);
+                });
+              }}
             />
           )}
         <main
@@ -1930,53 +1935,7 @@ export default function App() {
           </div>
 
           {isDraggingFile && (
-            <div className="pointer-events-auto absolute inset-0 z-50 flex items-center justify-center gap-6 bg-black/70 p-8 backdrop-blur-sm">
-              <div
-                onDragOver={(e) => {
-                  e.preventDefault();
-                  e.stopPropagation();
-                }}
-                onDrop={(e) => {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  setIsDraggingFile(false);
-                  const dropped = e.dataTransfer.files;
-                  if (!dropped || dropped.length === 0) return;
-                  Array.from(dropped).forEach((f) => {
-                    void handleIncomingFile(f, false);
-                  });
-                }}
-                className="flex h-52 w-64 flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-gray-400 bg-[#242424]/90 p-6 text-center transition hover:scale-105 hover:border-cyan-400 hover:bg-[#1e293b]/90"
-              >
-                <span className="text-sm font-semibold text-white">Tambah ke Kanvas</span>
-                <span className="text-xs text-gray-400">
-                  Masukkan sebagai layer di dokumen yang sedang terbuka
-                </span>
-              </div>
-
-              <div
-                onDragOver={(e) => {
-                  e.preventDefault();
-                  e.stopPropagation();
-                }}
-                onDrop={(e) => {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  setIsDraggingFile(false);
-                  const dropped = e.dataTransfer.files;
-                  if (!dropped || dropped.length === 0) return;
-                  Array.from(dropped).forEach((f) => {
-                    void handleIncomingFile(f, true);
-                  });
-                }}
-                className="flex h-52 w-64 flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-cyan-400 bg-cyan-950/50 p-6 text-center transition hover:scale-105 hover:bg-cyan-900/60"
-              >
-                <span className="text-sm font-semibold text-cyan-300">Buka di Tab Baru</span>
-                <span className="text-xs text-cyan-100/70">
-                  Buat dokumen / tab baru terpisah untuk file ini
-                </span>
-              </div>
-            </div>
+            <div className="pointer-events-none absolute inset-0 z-50 border-2 border-dashed border-cyan-400/80 bg-cyan-500/5" />
           )}
 
           <div className="pointer-events-none absolute bottom-2 left-3 rounded bg-black/50 px-2 py-0.5 font-mono text-[10px] text-[#9ca3af]">
