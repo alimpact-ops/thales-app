@@ -30,6 +30,13 @@ import {
   type ClippableObject,
 } from './canvas/clipping';
 import {
+  addLayerMask,
+  hasLayerMask,
+  removeLayerMask,
+  syncAllLayerMasks,
+  type MaskableObject,
+} from './canvas/layerMask';
+import {
   applyLayerFx,
   createDefaultFx,
   hasActiveFx,
@@ -324,6 +331,7 @@ export default function App() {
       c.loadFromJSON(doc.canvasJson, () => {
         c.setBackgroundColor(doc.artboard.backgroundColor || '#ffffff', () => {
           void syncAllClipPaths(c);
+          void syncAllLayerMasks(c);
           c.renderAll();
           refreshLayers();
           syncProps();
@@ -945,6 +953,21 @@ export default function App() {
     },
     [saveHistory, syncProps]
   );
+
+
+  const handleToggleLayerMask = useCallback(async () => {
+    const c = fabricRef.current;
+    if (!c) return;
+    const active = c.getActiveObject() as MaskableObject | null;
+    if (!active || active.type === 'activeSelection') return;
+    if (hasLayerMask(active)) {
+      removeLayerMask(active, c);
+    } else {
+      await addLayerMask(active, c);
+    }
+    saveHistory();
+    refreshLayers();
+  }, [refreshLayers, saveHistory]);
 
   const handleToggleClippingMask = useCallback(async () => {
     const c = fabricRef.current;
@@ -1907,6 +1930,7 @@ export default function App() {
           isTracing={isTracing}
           onVectorizeImage={(mode) => { void handleVectorizeSelected(mode); }}
           onToggleClippingMask={() => { void handleToggleClippingMask(); }}
+          onToggleLayerMask={() => { void handleToggleLayerMask(); }}
           onOpenLayerStyle={handleOpenLayerStyle}
         />
       </div>

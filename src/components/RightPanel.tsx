@@ -74,6 +74,7 @@ interface RightPanelProps {
   isTracing: boolean;
   onVectorizeImage: (mode: 'bw' | 'color') => void;
   onToggleClippingMask: () => void;
+  onToggleLayerMask?: () => void;
   onOpenLayerStyle: () => void;
 }
 
@@ -116,6 +117,7 @@ export function RightPanel({
   isTracing,
   onVectorizeImage,
   onToggleClippingMask,
+  onToggleLayerMask,
   onOpenLayerStyle,
 }: RightPanelProps) {
   const [activeTab, setActiveTab] = useState<'properties' | 'character' | 'swatches'>('properties');
@@ -646,6 +648,7 @@ export function RightPanel({
           <div className="flex items-center gap-0.5">
             <button type="button" onClick={onOpenLayerStyle} title="Layer Style (fx): Drop Shadow, Outer Glow, Stroke, Color Overlay" className="rounded px-1.5 py-1 font-serif text-[11px] font-bold italic text-blue-400 hover:bg-[#333] hover:text-white">fx</button>
             <button type="button" onClick={onToggleClippingMask} title="Create / Release Clipping Mask (⌥⌘G)" className="rounded p-1.5 text-cyan-400 hover:bg-[#333] hover:text-white"><CornerDownRight className="h-3.5 w-3.5" /></button>
+            <button type="button" onClick={onToggleLayerMask} title="Add / Remove Layer Mask" className="rounded p-1.5 text-gray-300 hover:bg-[#333] hover:text-white"><svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.5"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><circle cx="8" cy="8" r="2.6" fill="currentColor"/></svg></button>
             <button type="button" onClick={onGroup} title="Group Selected (Cmd+G)" className="rounded p-1.5 text-[#9ca3af] hover:bg-[#333] hover:text-white"><Group className="h-3.5 w-3.5" /></button>
             <button type="button" onClick={onDuplicate} title="Duplicate Layer (Cmd+J)" className="rounded p-1.5 text-[#9ca3af] hover:bg-[#333] hover:text-white"><Copy className="h-3.5 w-3.5" /></button>
             <button type="button" onClick={onDelete} title="Delete Layer" className="rounded p-1.5 text-[#9ca3af] hover:bg-red-500/20 hover:text-red-400"><Trash2 className="h-3.5 w-3.5" /></button>
