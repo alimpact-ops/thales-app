@@ -681,6 +681,18 @@ export default function App() {
     [loadDocumentIntoCanvas]
   );
 
+  useEffect(() => {
+    const preventDefault = (e: DragEvent) => {
+      e.preventDefault();
+    };
+    window.addEventListener('dragover', preventDefault);
+    window.addEventListener('drop', preventDefault);
+    return () => {
+      window.removeEventListener('dragover', preventDefault);
+      window.removeEventListener('drop', preventDefault);
+    };
+  }, []);
+
   const handleIncomingFile = useCallback(
     async (file: File, openMode = false) => {
       const c = fabricRef.current;
@@ -1838,13 +1850,32 @@ export default function App() {
           )}
         <main
           ref={viewportRef}
-          onDragOver={(e) => { e.preventDefault(); setIsDraggingFile(true); }}
-          onDragLeave={() => setIsDraggingFile(false)}
+          onDragOver={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+            if (!isDraggingFile) setIsDraggingFile(true);
+          }}
+          onDragLeave={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+              setIsDraggingFile(false);
+            }
+          }}
           onDrop={(e) => {
             e.preventDefault();
+            e.stopPropagation();
             setIsDraggingFile(false);
-            const f = e.dataTransfer.files?.[0];
-            if (f) handleIncomingFile(f, false);
+            const dropped = e.dataTransfer.files;
+            if (!dropped || dropped.length === 0) return;
+            Array.from(dropped).forEach((f) => {
+              const lower = f.name.toLowerCase();
+              const openAsTab =
+                tabsRef.current.length === 0 ||
+                lower.endsWith('.psd') ||
+                lower.endsWith('.thales.json') ||
+                lower.endsWith('.json');
+              void handleIncomingFile(f, openAsTab);
+            });
           }}
           onMouseDown={(e) => {
             if (activeTool === 'zoom' && !spaceRef.current) {
