@@ -1868,13 +1868,7 @@ export default function App() {
             const dropped = e.dataTransfer.files;
             if (!dropped || dropped.length === 0) return;
             Array.from(dropped).forEach((f) => {
-              const lower = f.name.toLowerCase();
-              const openAsTab =
-                tabsRef.current.length === 0 ||
-                lower.endsWith('.psd') ||
-                lower.endsWith('.thales.json') ||
-                lower.endsWith('.json');
-              void handleIncomingFile(f, openAsTab);
+              void handleIncomingFile(f, false);
             });
           }}
           onMouseDown={(e) => {
@@ -1936,10 +1930,51 @@ export default function App() {
           </div>
 
           {isDraggingFile && (
-            <div className="pointer-events-none absolute inset-0 z-40 flex items-center justify-center border-2 border-dashed border-blue-500 bg-blue-600/20 backdrop-blur-[2px]">
-              <div className="rounded-lg border border-blue-500 bg-[#282828] px-5 py-3 text-center shadow-2xl">
-                <p className="text-sm font-semibold text-white">Drop .PSD / .SVG / IMG / .thales.json</p>
-                <p className="text-[11px] text-[#9ca3af]">Langsung masuk sebagai layer atau membuka proyek</p>
+            <div className="pointer-events-auto absolute inset-0 z-50 flex items-center justify-center gap-6 bg-black/70 p-8 backdrop-blur-sm">
+              <div
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setIsDraggingFile(false);
+                  const dropped = e.dataTransfer.files;
+                  if (!dropped || dropped.length === 0) return;
+                  Array.from(dropped).forEach((f) => {
+                    void handleIncomingFile(f, false);
+                  });
+                }}
+                className="flex h-52 w-64 flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-gray-400 bg-[#242424]/90 p-6 text-center transition hover:scale-105 hover:border-cyan-400 hover:bg-[#1e293b]/90"
+              >
+                <span className="text-sm font-semibold text-white">Tambah ke Kanvas</span>
+                <span className="text-xs text-gray-400">
+                  Masukkan sebagai layer di dokumen yang sedang terbuka
+                </span>
+              </div>
+
+              <div
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setIsDraggingFile(false);
+                  const dropped = e.dataTransfer.files;
+                  if (!dropped || dropped.length === 0) return;
+                  Array.from(dropped).forEach((f) => {
+                    void handleIncomingFile(f, true);
+                  });
+                }}
+                className="flex h-52 w-64 flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-cyan-400 bg-cyan-950/50 p-6 text-center transition hover:scale-105 hover:bg-cyan-900/60"
+              >
+                <span className="text-sm font-semibold text-cyan-300">Buka di Tab Baru</span>
+                <span className="text-xs text-cyan-100/70">
+                  Buat dokumen / tab baru terpisah untuk file ini
+                </span>
               </div>
             </div>
           )}
