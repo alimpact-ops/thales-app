@@ -230,10 +230,12 @@ function importSvgFile(file: File, canvas: fabric.Canvas, tagObj: TagFn, options
           const wMM = Math.max(10, Math.min(3000, +((wPx / 96) * 25.4).toFixed(1)));
           const hMM = Math.max(10, Math.min(3000, +((hPx / 96) * 25.4).toFixed(1)));
           options.openAsNewDocument(wMM, hMM, file.name.replace(/\.svg$/i, ''));
-          obj.set({ left: canvas.getWidth() / 2, top: canvas.getHeight() / 2, originX: 'center', originY: 'center' });
+          obj.scaleToWidth(canvas.getWidth());
+          canvas.centerObject(obj);
+        } else {
+          obj.scaleToWidth(Math.min(canvas.getWidth() * 0.45, 180));
+          canvas.centerObject(obj);
         }
-        obj.scaleToWidth(Math.min(canvas.getWidth() * 0.45, 180));
-        canvas.centerObject(obj);
         tagObj(obj, `SVG: ${file.name.slice(0, 14)}`);
         canvas.add(obj);
         canvas.setActiveObject(obj);
@@ -246,19 +248,35 @@ function importSvgFile(file: File, canvas: fabric.Canvas, tagObj: TagFn, options
   });
 }
 
-function importImageFile(file: File, canvas: fabric.Canvas, tagObj: TagFn): Promise<string> {
+function importImageFile(
+  file: File,
+  canvas: fabric.Canvas,
+  tagObj: TagFn,
+  options?: ImportOptions
+): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => {
       const dataUrl = String(reader.result ?? '');
       fabric.Image.fromURL(dataUrl, (img) => {
-        img.scaleToWidth(Math.min(canvas.getWidth() * 0.5, 200));
-        canvas.centerObject(img);
+        if (options?.openAsNewDocument) {
+          const wPx = Math.max(100, img.width || 800);
+          const hPx = Math.max(100, img.height || 600);
+          const wMM = Math.max(10, Math.min(3000, +((wPx / 96) * 25.4).toFixed(1)));
+          const hMM = Math.max(10, Math.min(3000, +((hPx / 96) * 25.4).toFixed(1)));
+          const cleanName = file.name.replace(/\.[^.]+$/, '');
+          options.openAsNewDocument(wMM, hMM, cleanName);
+          img.scaleToWidth(canvas.getWidth());
+          canvas.centerObject(img);
+        } else {
+          img.scaleToWidth(Math.min(canvas.getWidth() * 0.5, 200));
+          canvas.centerObject(img);
+        }
         tagObj(img, `IMG: ${file.name.slice(0, 14)}`);
         canvas.add(img);
         canvas.setActiveObject(img);
         canvas.renderAll();
-        resolve('Gambar ditambahkan ke kanvas');
+        resolve(options?.openAsNewDocument ? `Dibuka di tab baru: ${file.name}` : 'Gambar ditambahkan ke kanvas');
       });
     };
     reader.onerror = () => reject(new Error('Gagal membaca file gambar'));
@@ -279,5 +297,5 @@ export async function importAssetFile(
   if (lower.endsWith('.svg') || file.type === 'image/svg+xml') {
     return importSvgFile(file, canvas, tagObj, options);
   }
-  return importImageFile(file, canvas, tagObj);
+  return importImageFile(file, canvas, tagObj, options);
 }
