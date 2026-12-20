@@ -233,7 +233,8 @@ export function exportHighResWebp(
   _docHeightMM: number,
   docName: string,
   setOverlayEnabled?: (enabled: boolean) => void,
-  quality = 0.92
+  quality = 0.92,
+  dpi = 300
 ): void {
   const prevVpt = canvas.viewportTransform ? [...canvas.viewportTransform] : null;
   const prevZoom = canvas.getZoom();
@@ -242,7 +243,7 @@ export function exportHighResWebp(
   canvas.setZoom(1);
   canvas.renderAll();
 
-  const targetWidthPx = Math.round((docWidthMM / 25.4) * 300);
+  const targetWidthPx = Math.round((docWidthMM / 25.4) * dpi);
   const multiplier = Math.max(1, targetWidthPx / Math.max(1, canvas.getWidth()));
 
   const dataUrl = canvas.toDataURL({
@@ -260,7 +261,7 @@ export function exportHighResWebp(
   const a = document.createElement('a');
   a.href = dataUrl;
   const safeName = (docName || 'thales-export').replace(/[^a-zA-Z0-9_-]+/g, '-');
-  a.download = `${safeName}-300dpi.webp`;
+  a.download = `${safeName}-${dpi}dpi.webp`;
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);

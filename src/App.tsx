@@ -2020,13 +2020,22 @@ export default function App() {
           });
           showToast('PNG 300 DPI berhasil diunduh!');
         }}
-        onExportWebp={() => {
+        onExportWebp={(dpi = 300) => {
           const c = fabricRef.current;
           if (!c) return;
-          exportHighResWebp(c, docWidthMM, docHeightMM, docName, (en) => {
-            renderGuidesRef.current = en;
-          });
-          showToast('WebP 300 DPI berhasil diunduh!');
+          const quality = dpi <= 72 ? 0.85 : 0.92;
+          exportHighResWebp(
+            c,
+            docWidthMM,
+            docHeightMM,
+            docName,
+            (en) => {
+              renderGuidesRef.current = en;
+            },
+            quality,
+            dpi
+          );
+          showToast(`WebP ${dpi} DPI berhasil diunduh!`);
         }}
       />
 

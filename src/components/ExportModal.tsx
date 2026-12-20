@@ -11,7 +11,7 @@ interface ExportModalProps {
   onExportPdf: (opts: PdfExportOptions) => Promise<void>;
   onExportSvg: (autoVectorizeImages: boolean) => Promise<void>;
   onExportPng: () => void;
-  onExportWebp?: () => void;
+  onExportWebp?: (dpi?: number) => void;
 }
 
 export function ExportModal({
@@ -169,14 +169,24 @@ export function ExportModal({
               <span className="text-[10px] text-[#9ca3af]">High-res raster cetak</span>
             </button>
             {onExportWebp && (
-              <button
-                type="button"
-                onClick={() => { onExportWebp(); onClose(); }}
-                className="flex flex-1 flex-col items-start gap-1 rounded-lg border border-[#3a3a3a] bg-[#2a2a2a] p-3 text-left transition hover:border-cyan-500/60 hover:bg-[#323232]"
-              >
-                <span className="text-xs font-semibold text-white">WebP 300 DPI</span>
-                <span className="text-[11px] text-gray-400">Ringan &amp; tajam untuk web</span>
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => { onExportWebp(300); onClose(); }}
+                  className="flex flex-1 flex-col items-start gap-1 rounded-lg border border-[#3a3a3a] bg-[#2a2a2a] p-3 text-left transition hover:border-cyan-500/60 hover:bg-[#323232]"
+                >
+                  <span className="text-xs font-semibold text-white">WebP 300 DPI</span>
+                  <span className="text-[11px] text-gray-400">Tajam, resolusi tinggi</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { onExportWebp(72); onClose(); }}
+                  className="flex flex-1 flex-col items-start gap-1 rounded-lg border border-[#3a3a3a] bg-[#2a2a2a] p-3 text-left transition hover:border-cyan-500/60 hover:bg-[#323232]"
+                >
+                  <span className="text-xs font-semibold text-white">WebP 72 DPI</span>
+                  <span className="text-[11px] text-gray-400">Super enteng untuk web</span>
+                </button>
+              </>
             )}
           </div>
 
