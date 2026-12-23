@@ -114,6 +114,8 @@ export default function App() {
   const [addingFont, setAddingFont] = useState(false);
   const [customFontQuery, setCustomFontQuery] = useState('');
   const [activeTool, setActiveTool] = useState<ToolType>('select');
+  const [marqueeRect, setMarqueeRect] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
+  const marqueeStartRef = useRef<{ x: number; y: number } | null>(null);
   const [isSpaceDown, setIsSpaceDown] = useState(false);
   const [isAltDown, setIsAltDown] = useState(false);
   const [isPanningUI, setIsPanningUI] = useState(false);
@@ -158,7 +160,7 @@ export default function App() {
       ? isAltDown
         ? 'zoom-out'
         : 'zoom-in'
-      : activeTool === 'eyedropper'
+      : activeTool === 'eyedropper' || activeTool === 'marquee'
         ? 'crosshair'
         : 'default';
 
@@ -166,7 +168,7 @@ export default function App() {
     activeToolRef.current = activeTool;
     const c = fabricRef.current;
     if (!c) return;
-    const lockCanvas = handActive || activeTool === 'zoom';
+    const lockCanvas = handActive || activeTool === 'zoom' || activeTool === 'marquee';
     c.selection = activeTool === 'select' && !isSpaceDown;
     c.skipTargetFind = lockCanvas;
     c.defaultCursor = activeCursor;
@@ -1025,6 +1027,9 @@ export default function App() {
       }
       if (mod && key === 'd') {
         e.preventDefault();
+        if (marqueeRect) {
+          setMarqueeRect(null);
+        }
         if (canvasSelected) {
           setCanvasSelected(false);
         } else {
@@ -1090,6 +1095,7 @@ export default function App() {
         if (key === 'h') setActiveTool('hand');
         if (key === 'z') setActiveTool('zoom');
         if (key === 'i') setActiveTool('eyedropper');
+        if (key === 'm') setActiveTool('marquee');
         if (key === 'x') swapFgBgColors();
         if (key === 'd') resetFgBgColors();
         if (key === 't') addText();
@@ -1123,7 +1129,7 @@ export default function App() {
       window.removeEventListener('blur', onBlur);
     };
   }, [
-    addCircle, addLine, addRect, addText, canvasSelected, copySelected, deleteSelected,
+    addCircle, addLine, addRect, addText, canvasSelected, marqueeRect, copySelected, deleteSelected,
     duplicateSelected, fitToScreen, groupSelected, handleSaveProject,
     handleToggleClippingMask, pasteSelected, redo, refreshLayers, resetFgBgColors, saveHistory,
     selectAllObjects, showToast, swapFgBgColors, syncProps, undo, ungroupSelected
@@ -1772,6 +1778,7 @@ export default function App() {
         {/* Left Photoshop Toolbar */}
         <aside className="flex w-11 shrink-0 flex-col items-center gap-1 border-r border-[#383838] bg-[#282828] py-2">
           <button onClick={() => setActiveTool('select')} title="Move Tool (V)" className={`flex h-8 w-8 items-center justify-center rounded ${activeTool === 'select' ? 'bg-blue-600 text-white' : 'text-[#9ca3af] hover:bg-[#333] hover:text-white'}`}><MousePointer2 className="h-4 w-4" /></button>
+          <button onClick={() => setActiveTool('marquee')} title="Rectangular Marquee Tool (M)" className={`flex h-8 w-8 items-center justify-center rounded ${activeTool === 'marquee' ? 'bg-blue-600 text-white' : 'text-[#9ca3af] hover:bg-[#333] hover:text-white'}`}><svg viewBox="0 0 16 16" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeDasharray="2.5 2"><rect x="2" y="2" width="12" height="12" rx="1" /></svg></button>
           <button onClick={() => setActiveTool('hand')} title="Hand / Pan Tool (H or Space)" className={`flex h-8 w-8 items-center justify-center rounded ${activeTool === 'hand' ? 'bg-blue-600 text-white' : 'text-[#9ca3af] hover:bg-[#333] hover:text-white'}`}><Hand className="h-4 w-4" /></button>
           <button onClick={() => setActiveTool('zoom')} title="Zoom Tool (Z — Click In, Alt+Click Out)" className={`flex h-8 w-8 items-center justify-center rounded ${activeTool === 'zoom' ? 'bg-blue-600 text-white' : 'text-[#9ca3af] hover:bg-[#333] hover:text-white'}`}><Search className="h-4 w-4" /></button>
           <button onClick={() => setActiveTool('eyedropper')} title="Eyedropper Tool (I)" className={`flex h-8 w-8 items-center justify-center rounded ${activeTool === 'eyedropper' ? 'bg-blue-600 text-white' : 'text-[#9ca3af] hover:bg-[#333] hover:text-white'}`}><Pipette className="h-4 w-4" /></button>
@@ -1877,6 +1884,14 @@ export default function App() {
             });
           }}
           onMouseDown={(e) => {
+            if (activeTool === 'marquee' && !spaceRef.current) {
+              const rect = e.currentTarget.getBoundingClientRect();
+              const x = e.clientX - rect.left;
+              const y = e.clientY - rect.top;
+              marqueeStartRef.current = { x, y };
+              setMarqueeRect({ x, y, w: 0, h: 0 });
+              return;
+            }
             if (activeTool === 'zoom' && !spaceRef.current) {
               const delta = e.altKey ? -0.25 : 0.25;
               setZoom((z) => Math.max(0.1, Math.min(6, +(z + delta).toFixed(2))));
@@ -1891,11 +1906,29 @@ export default function App() {
           }}
           onMouseMove={(e) => {
             const rect = e.currentTarget.getBoundingClientRect();
-            setMousePos({ x: e.clientX - rect.left, y: e.clientY - rect.top });
+            const cx = e.clientX - rect.left;
+            const cy = e.clientY - rect.top;
+            setMousePos({ x: cx, y: cy });
+            if (marqueeStartRef.current) {
+              const sx = marqueeStartRef.current.x;
+              const sy = marqueeStartRef.current.y;
+              setMarqueeRect({
+                x: Math.min(sx, cx),
+                y: Math.min(sy, cy),
+                w: Math.abs(cx - sx),
+                h: Math.abs(cy - sy),
+              });
+              return;
+            }
             if (!panningRef.current) return;
             setPan({ x: e.clientX - panStartRef.current.x, y: e.clientY - panStartRef.current.y });
           }}
           onMouseUp={() => {
+            if (marqueeStartRef.current) {
+              marqueeStartRef.current = null;
+              setMarqueeRect((r) => (r && (r.w < 4 || r.h < 4) ? null : r));
+              return;
+            }
             if (panningRef.current) {
               panningRef.current = false;
               setIsPanningUI(false);
@@ -1915,6 +1948,17 @@ export default function App() {
             cursor: activeCursor,
           }}
         >
+          {marqueeRect && (
+            <div
+              className="pointer-events-none absolute z-40 border border-dashed border-cyan-300 bg-cyan-400/10 shadow-[0_0_0_1px_rgba(0,0,0,0.45)]"
+              style={{
+                left: marqueeRect.x,
+                top: marqueeRect.y,
+                width: marqueeRect.w,
+                height: marqueeRect.h,
+              }}
+            />
+          )}
           {showRulers && (
             <PhotoshopRulers
               viewportWidth={viewportSize.w}

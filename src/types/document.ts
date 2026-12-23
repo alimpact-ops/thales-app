@@ -1,5 +1,5 @@
 export type ToolType =
-  | 'select'
+  | 'select' | 'marquee'
   | 'hand'
   | 'zoom'
   | 'eyedropper'
